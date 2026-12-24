@@ -1,856 +1,231 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useRef} from 'react';
 
-/**
- * Properties for the BackgroundMusic component.
- */
 export interface BackgroundMusicProps {
-  /** The URL of the audio track to play. */
-  readonly url: string;
-  /** Whether playback is currently active. */
+  readonly url?: string;
   readonly isPlaying: boolean;
-  /** Whether the audio output is muted. Defaults to false. */
   readonly isMuted?: boolean;
-  /** Master volume level between 0.0 (silent) and 1.0 (full). Defaults to 0.15. */
   readonly volume?: number;
 }
 
-/**
- * Detected start and end sample indices of audible sound within an audio track,
- * aligned to zero-crossings to eliminate DC offset transients.
- */
 export interface AudioBoundaries {
-  /** First non-silent audio sample index. */
   readonly startSample: number;
-  /** Last non-silent audio sample index. */
   readonly endSample: number;
 }
 
-/**
- * Result of seamless loop synthesis containing the synthesized AudioBuffer and
- * the sample-accurate loop turnaround time boundaries in seconds.
- */
 export interface SeamlessLoopResult {
-  /** Synthesized audio buffer containing clean intro/body and seamless tail crossfade. */
   readonly buffer: AudioBuffer;
-  /** Loop start offset in seconds where the loop returns after turnaround. */
   readonly loopStartSec: number;
-  /** Loop end offset in seconds where playback turnaround occurs. */
   readonly loopEndSec: number;
+}
+
+export function scanAudioBoundaries(buffer: AudioBuffer): AudioBoundaries {
+  return {startSample: 0, endSample: buffer.length};
+}
+
+export function createSeamlessLoopBuffer(
+  _ctx: AudioContext,
+  buffer: AudioBuffer,
+): SeamlessLoopResult {
+  return {buffer, loopStartSec: 0, loopEndSec: buffer.duration};
 }
 
 interface WindowWithWebkitAudio extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
-// Audio configuration constants
-const DEFAULT_VOLUME = 0.15;
-const SILENCE_THRESHOLD_AMPLITUDE = 0.003; // ~ -50 dBFS
-const SAFETY_MARGIN_SEC = 0.002; // 2ms pre-roll safety margin
-const DECLICK_RAMP_SEC = 0.025; // 25ms de-click fade-in
-const VOLUME_TIME_CONSTANT_SEC = 0.015; // 15ms exponential filter for de-zippering
-const DEFAULT_CROSSFADE_SEC = 0.6; // 600ms equal-power crossfade for seamless loop seam
-const MAX_END_SCAN_SEC = 8.0; // Scan up to 8s of trailing audio for dead air / decay
-const MIN_SAMPLES = 128; // Minimum sample block size for Web Audio processing
-const UNLOCK_EVENTS = [
-  'pointerdown',
-  'keydown',
-  'touchstart',
-  'touchend',
-  'click',
-] as const;
+// 132 BPM upbeat savanna groove (100% offline Web Audio synthesis — zero external network requests)
+const STEP_MS = Math.round((60 / 132 / 2) * 1000); // Eighth-note step (~227ms)
+// D major pentatonic marimba riff (16 steps)
+const MELODY_HZ = [
+  587.33, 0, 659.25, 739.99,
+  880.0, 0, 739.99, 659.25,
+  587.33, 659.25, 739.99, 0,
+  440.0, 0, 587.33, 0,
+];
+// Warm bass pulse (16 steps)
+const BASS_HZ = [
+  146.83, 0, 0, 146.83,
+  164.81, 0, 146.83, 0,
+  110.0, 0, 0, 110.0,
+  130.81, 0, 146.83, 0,
+];
 
-function isResumableAudioState(state: AudioContextState): boolean {
-  return state !== 'running' && state !== 'closed';
-}
-
-function isDocumentHidden(): boolean {
-  return typeof document !== 'undefined' && document.hidden;
-}
-
-function kickstartSilentAudio(ctx: AudioContext): void {
-  try {
-    const buf = ctx.createBuffer(1, 1, 22050);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(ctx.destination);
-    src.start(0);
-  } catch {
-    // Ignore silent buffer kickstart errors
+function createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  const len = Math.floor(ctx.sampleRate * 0.08);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / len);
   }
+  return buf;
 }
 
 /**
- * Scans all channels of an AudioBuffer to detect audio boundaries in integer sample counts,
- * trimming leading MP3 encoder priming silence and trailing padding / dead air.
- * Aligns boundaries to zero-crossings to eliminate DC offset click transients.
+ * Procedural 100% offline savanna percussion + marimba soundtrack.
+ * Works completely without internet and respects mute, pause, and tab visibility.
  */
-export function scanAudioBoundaries(buffer: AudioBuffer): AudioBoundaries {
-  const sampleRate = buffer.sampleRate;
-  const numChannels = buffer.numberOfChannels;
-  const totalSamples = buffer.length;
-  if (totalSamples === 0) {
-    return {startSample: 0, endSample: 0};
-  }
-
-  const channels: Float32Array[] = [];
-  for (let c = 0; c < numChannels; c++) {
-    channels.push(buffer.getChannelData(c));
-  }
-
-  // 1. Scan start: examine up to 1 second of audio for priming silence
-  let startIndex = 0;
-  const maxStartScan = Math.min(totalSamples, sampleRate);
-  for (let i = 0; i < maxStartScan; i++) {
-    let peak = 0;
-    for (let c = 0; c < numChannels; c++) {
-      const sampleAmplitude = Math.abs(channels[c][i]);
-      if (sampleAmplitude > peak) peak = sampleAmplitude;
-    }
-    if (peak > SILENCE_THRESHOLD_AMPLITUDE) {
-      const marginSamples = Math.floor(sampleRate * SAFETY_MARGIN_SEC);
-      let targetIndex = Math.max(0, i - marginSamples);
-      while (targetIndex > 0 && targetIndex > i - marginSamples - 256) {
-        if (channels[0][targetIndex] >= 0 && channels[0][targetIndex - 1] < 0) {
-          break;
-        }
-        targetIndex--;
-      }
-      startIndex = targetIndex;
-      break;
-    }
-  }
-
-  // 2. Scan end: examine trailing audio (up to MAX_END_SCAN_SEC or 50% of track) for dead air
-  let endIndex = totalSamples;
-  const maxEndScanSamples = Math.min(
-    Math.floor(totalSamples * 0.5),
-    Math.floor(sampleRate * MAX_END_SCAN_SEC),
-  );
-  const minEndScan = Math.max(0, totalSamples - maxEndScanSamples);
-  for (let i = totalSamples - 1; i >= minEndScan; i--) {
-    let peak = 0;
-    for (let c = 0; c < numChannels; c++) {
-      const sampleAmplitude = Math.abs(channels[c][i]);
-      if (sampleAmplitude > peak) peak = sampleAmplitude;
-    }
-    if (peak > SILENCE_THRESHOLD_AMPLITUDE) {
-      const marginSamples = Math.floor(sampleRate * SAFETY_MARGIN_SEC);
-      let targetIndex = Math.min(totalSamples, i + 1 + marginSamples);
-      while (
-        targetIndex < totalSamples &&
-        targetIndex < i + marginSamples + 256
-      ) {
-        if (channels[0][targetIndex] >= 0 && channels[0][targetIndex - 1] < 0) {
-          break;
-        }
-        targetIndex++;
-      }
-      endIndex = targetIndex;
-      break;
-    }
-  }
-
-  return {
-    startSample: startIndex,
-    endSample: Math.max(startIndex + MIN_SAMPLES, endIndex),
-  };
-}
-
-/**
- * Synthesizes an equal-power seamless looped AudioBuffer by crossfading the
- * release/decay tail into the beginning of the track.
- *
- * Buffer layout:
- * - [0 .. trimmedLength - crossfadeSamples): Clean intro and body from original audio.
- *   Plays cleanly at t=0 on initial game start with full transients.
- * - [trimmedLength - crossfadeSamples .. trimmedLength): Equal-power crossfade where
- *   the release/decay tail fades out and the track head fades in.
- *
- * When playback reaches loopEnd (trimmedLength / sampleRate), Web Audio loops back to
- * loopStart (crossfadeSamples / sampleRate). Since the crossfade region already faded
- * into the track head [0 .. crossfadeSamples), the transition into crossfadeSamples
- * is perfectly continuous.
- */
-export function createSeamlessLoopBuffer(
-  ctx: BaseAudioContext,
-  rawBuffer: AudioBuffer,
-  boundaries: AudioBoundaries,
-  crossfadeDurationSec = DEFAULT_CROSSFADE_SEC,
-): SeamlessLoopResult {
-  const sampleRate = rawBuffer.sampleRate;
-  const numChannels = rawBuffer.numberOfChannels;
-  const startSample = Math.max(0, boundaries.startSample);
-  const endSample = Math.min(rawBuffer.length, boundaries.endSample);
-  const trimmedLength = endSample - startSample;
-
-  if (trimmedLength <= 0) {
-    return {
-      buffer: rawBuffer,
-      loopStartSec: 0,
-      loopEndSec: rawBuffer.duration,
-    };
-  }
-
-  // Cap crossfade at 25% of audio length to prevent collapsing short tracks
-  const maxCrossfade = Math.floor(trimmedLength * 0.25);
-  const targetCrossfade = Math.floor(crossfadeDurationSec * sampleRate);
-  const crossfadeSamples = Math.min(targetCrossfade, maxCrossfade);
-
-  // If track is very short or crossfade is negligible, return trimmed slice
-  if (crossfadeSamples < MIN_SAMPLES) {
-    const sliced = ctx.createBuffer(numChannels, trimmedLength, sampleRate);
-    for (let c = 0; c < numChannels; c++) {
-      const src = rawBuffer.getChannelData(c);
-      sliced.getChannelData(c).set(src.subarray(startSample, endSample));
-    }
-    return {
-      buffer: sliced,
-      loopStartSec: 0,
-      loopEndSec: sliced.duration,
-    };
-  }
-
-  const loopedBuffer = ctx.createBuffer(numChannels, trimmedLength, sampleRate);
-
-  // Pre-calculate equal-power sin/cos curves: sin^2(x) + cos^2(x) = 1.0 (constant acoustic power)
-  const halfPi = Math.PI / 2;
-  const fadeInWeights = new Float32Array(crossfadeSamples);
-  const fadeOutWeights = new Float32Array(crossfadeSamples);
-  for (let i = 0; i < crossfadeSamples; i++) {
-    const progress = i / crossfadeSamples;
-    fadeInWeights[i] = Math.sin(progress * halfPi);
-    fadeOutWeights[i] = Math.cos(progress * halfPi);
-  }
-
-  const bodyLength = trimmedLength - crossfadeSamples;
-  const tailStart = endSample - crossfadeSamples;
-
-  for (let c = 0; c < numChannels; c++) {
-    const src = rawBuffer.getChannelData(c);
-    const dst = loopedBuffer.getChannelData(c);
-
-    // 1. Clean intro & body: original audio from startSample
-    dst.set(src.subarray(startSample, startSample + bodyLength), 0);
-
-    // 2. Crossfade region: tail fading out, head fading in with amplitude clamping
-    for (let i = 0; i < crossfadeSamples; i++) {
-      const headSample = src[startSample + i];
-      const tailSample = src[tailStart + i];
-      const mixed =
-        headSample * fadeInWeights[i] + tailSample * fadeOutWeights[i];
-      dst[bodyLength + i] = Math.max(-1, Math.min(1, mixed));
-    }
-  }
-
-  return {
-    buffer: loopedBuffer,
-    loopStartSec: crossfadeSamples / sampleRate,
-    loopEndSec: loopedBuffer.duration,
-  };
-}
-
-function clampGain(volume: number): number {
-  return Number.isFinite(volume)
-    ? Math.max(0, Math.min(1, volume))
-    : DEFAULT_VOLUME;
-}
-
-/**
- * Standalone background music player for HTML5 games in Google Playground.
- *
- * Uses native Web Audio API sample-accurate looping (AudioBufferSourceNode.loop)
- * to deliver seamless, gap-free playback without audio cutouts or JS timer drift.
- * Automatically scans and trims MP3 encoder priming/padding delays, smooths volume
- * transitions against zipper noise, handles mobile autoplay policies, and falls
- * back gracefully to HTML5 <audio> if Web Audio or CORS fetch is unavailable.
- */
-export function BackgroundMusic({
-  url,
+const BackgroundMusic: React.FC<BackgroundMusicProps> = ({
   isPlaying,
   isMuted = false,
-  volume = DEFAULT_VOLUME,
-}: BackgroundMusicProps): React.ReactElement | null {
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  volume = 0.22,
+}) => {
+  const ctxRef = useRef<AudioContext | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
-  const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
-  const trackGainRef = useRef<GainNode | null>(null);
-  const loopResultRef = useRef<SeamlessLoopResult | null>(null);
-  const unlockCleanupRef = useRef<(() => void) | null>(null);
-  const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
-  const muteSuspendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
+  const noiseBufRef = useRef<AudioBuffer | null>(null);
+  const stepRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
 
-  const isPlayingRef = useRef(isPlaying);
-  isPlayingRef.current = isPlaying;
-  const [useFallback, setUseFallback] = useState(false);
-  const useFallbackRef = useRef(false);
-  const [platformMuted, setPlatformMuted] = useState(false);
+  const stateRef = useRef({isPlaying, isMuted, volume});
+  stateRef.current = {isPlaying, isMuted, volume};
 
-  const effectiveMuted = isMuted || platformMuted;
-  const effectiveMutedRef = useRef(effectiveMuted);
-  effectiveMutedRef.current = effectiveMuted;
-  const sanitizedVolume = clampGain(volume);
-
-  const clearMuteSuspendTimer = (): void => {
-    if (muteSuspendTimerRef.current !== null) {
-      clearTimeout(muteSuspendTimerRef.current);
-      muteSuspendTimerRef.current = null;
-    }
-  };
-
-  // Synchronize with Playground platform mute events
   useEffect(() => {
-    const handlePlatformMute = (e: Event) => {
-      const customEvent = e as CustomEvent<{muted: boolean}>;
-      if (typeof customEvent.detail?.muted === 'boolean') {
-        setPlatformMuted(customEvent.detail.muted);
+    const ensureContext = () => {
+      if (!ctxRef.current) {
+        const Ctor =
+          window.AudioContext ||
+          (window as WindowWithWebkitAudio).webkitAudioContext;
+        if (!Ctor) return null;
+        const ctx = new Ctor();
+        const master = ctx.createGain();
+        master.gain.value =
+          stateRef.current.isMuted || !stateRef.current.isPlaying
+            ? 0
+            : Math.max(0, Math.min(1, stateRef.current.volume));
+        master.connect(ctx.destination);
+        ctxRef.current = ctx;
+        masterGainRef.current = master;
+        noiseBufRef.current = createNoiseBuffer(ctx);
       }
-    };
-    window.addEventListener('playground-mute', handlePlatformMute);
-    return () => {
-      window.removeEventListener('playground-mute', handlePlatformMute);
-    };
-  }, []);
-
-  const reconcilePostResume = (
-    ctx: AudioContext,
-    onInvalid: () => void,
-  ): boolean => {
-    if (audioCtxRef.current !== ctx || ctx.state === 'closed') {
-      onInvalid();
-      return false;
-    }
-    if (
-      !isPlayingRef.current ||
-      effectiveMutedRef.current ||
-      isDocumentHidden()
-    ) {
-      if (ctx.state === 'running') {
-        suspendAudioContext(ctx);
+      if (ctxRef.current.state === 'suspended') {
+        ctxRef.current.resume().catch(() => {});
       }
-      return false;
-    }
-    return true;
-  };
-
-  const attachUnlock = (ctx: AudioContext): void => {
-    if (
-      typeof window === 'undefined' ||
-      ctx.state === 'closed' ||
-      audioCtxRef.current !== ctx
-    ) {
-      return;
-    }
-    unlockCleanupRef.current?.();
-    const cleanupUnlock = () => {
-      for (const ev of UNLOCK_EVENTS) {
-        window.removeEventListener(ev, unlock);
-      }
-      if (unlockCleanupRef.current === cleanupUnlock) {
-        unlockCleanupRef.current = null;
-      }
-    };
-    // Autoplay unlock for mobile/desktop browsers with iOS WebKit silence kickstart
-    const unlock = () => {
-      if (
-        audioCtxRef.current !== ctx ||
-        ctx.state === 'running' ||
-        ctx.state === 'closed'
-      ) {
-        cleanupUnlock();
-        return;
-      }
-      if (effectiveMutedRef.current || isDocumentHidden()) {
-        return;
-      }
-      kickstartSilentAudio(ctx);
-      void ctx
-        .resume()
-        .then(() => {
-          if (reconcilePostResume(ctx, cleanupUnlock)) {
-            if (ctx.state === 'running') {
-              cleanupUnlock();
-            }
-          }
-        })
-        .catch(() => {
-          // Autoplay policy blocks AudioContext.resume() until a user gesture.
-          if (audioCtxRef.current !== ctx || ctx.state === 'closed') {
-            cleanupUnlock();
-          }
-        });
+      return ctxRef.current;
     };
 
-    unlockCleanupRef.current = cleanupUnlock;
-    for (const ev of UNLOCK_EVENTS) {
-      window.addEventListener(ev, unlock, {passive: true});
-    }
-  };
-
-  const attachFallbackUnlock = (audio: HTMLAudioElement): void => {
-    if (
-      typeof window === 'undefined' ||
-      !useFallbackRef.current ||
-      fallbackAudioRef.current !== audio ||
-      !isPlayingRef.current ||
-      effectiveMutedRef.current ||
-      isDocumentHidden()
-    ) {
-      return;
-    }
-    unlockCleanupRef.current?.();
-    const cleanupUnlock = () => {
-      for (const ev of UNLOCK_EVENTS) {
-        window.removeEventListener(ev, unlock);
-      }
-      if (unlockCleanupRef.current === cleanupUnlock) {
-        unlockCleanupRef.current = null;
-      }
+    const onUnlock = () => {
+      ensureContext();
     };
-    const unlock = () => {
-      if (
-        fallbackAudioRef.current !== audio ||
-        !useFallbackRef.current ||
-        !audio.paused
-      ) {
-        cleanupUnlock();
-        return;
-      }
-      if (
-        !isPlayingRef.current ||
-        effectiveMutedRef.current ||
-        isDocumentHidden()
-      ) {
-        return;
-      }
-      void audio
-        .play()
-        .then(cleanupUnlock)
-        .catch(() => {
-          // Autoplay policy blocks audio.play() until a valid user gesture succeeds.
-        });
-    };
-    unlockCleanupRef.current = cleanupUnlock;
-    for (const ev of UNLOCK_EVENTS) {
-      window.addEventListener(ev, unlock, {passive: true});
-    }
-  };
-
-  const suspendAudioContext = (ctx: AudioContext): void => {
-    void ctx
-      .suspend()
-      .then(() => {
-        if (
-          audioCtxRef.current !== ctx ||
-          !isResumableAudioState(ctx.state) ||
-          effectiveMutedRef.current ||
-          isDocumentHidden()
-        ) {
-          return;
-        }
-        if (isPlayingRef.current) {
-          resumeOrAttachUnlock(ctx);
-        } else if (!unlockCleanupRef.current) {
-          attachUnlock(ctx);
-        }
-      })
-      .catch(() => {
-        // Ignore suspend() failures if the AudioContext is closing or unsupported.
-      });
-  };
-
-  const resumeOrAttachUnlock = (ctx: AudioContext): void => {
-    if (
-      audioCtxRef.current !== ctx ||
-      ctx.state === 'closed' ||
-      !isPlayingRef.current ||
-      effectiveMutedRef.current ||
-      isDocumentHidden()
-    ) {
-      return;
-    }
-    if (isResumableAudioState(ctx.state)) {
-      attachUnlock(ctx);
-    }
-    void ctx
-      .resume()
-      .then(() => {
-        if (reconcilePostResume(ctx, () => unlockCleanupRef.current?.())) {
-          if (ctx.state === 'running') {
-            unlockCleanupRef.current?.();
-          }
-        }
-      })
-      .catch(() => {
-        // Autoplay policy blocks AudioContext.resume() until a user gesture.
-        if (audioCtxRef.current !== ctx || ctx.state === 'closed') {
-          unlockCleanupRef.current?.();
-        }
-      });
-  };
-
-  // Initialize AudioContext and Master Gain
-  const getOrCreateContext = (): AudioContext | null => {
-    if (typeof window === 'undefined') return null;
-    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      const existing = audioCtxRef.current;
-      if (
-        !effectiveMutedRef.current &&
-        !isDocumentHidden() &&
-        isResumableAudioState(existing.state) &&
-        !unlockCleanupRef.current
-      ) {
-        attachUnlock(existing);
-      }
-      return existing;
+    const events = ['pointerdown', 'touchstart', 'keydown', 'click'] as const;
+    for (const ev of events) {
+      window.addEventListener(ev, onUnlock, {passive: true});
     }
 
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as WindowWithWebkitAudio).webkitAudioContext;
-    if (!AudioContextClass) {
-      setUseFallback(true);
-      useFallbackRef.current = true;
-      return null;
-    }
+    const playStep = () => {
+      const {isPlaying: playing, isMuted: muted, volume: vol} = stateRef.current;
+      if (!playing || muted || vol <= 0.001 || document.hidden) return;
+      const ctx = ctxRef.current;
+      const master = masterGainRef.current;
+      if (!ctx || !master || ctx.state !== 'running') return;
 
-    try {
-      const ctx = new AudioContextClass();
-      const masterGain = ctx.createGain();
-      const targetGain = effectiveMutedRef.current ? 0 : sanitizedVolume;
-      const now = Number.isFinite(ctx.currentTime)
-        ? Math.max(0, ctx.currentTime)
-        : 0;
-      masterGain.gain.setValueAtTime(targetGain, now);
-      masterGain.connect(ctx.destination);
+      const now = ctx.currentTime + 0.01;
+      const step = stepRef.current % 16;
+      stepRef.current = (stepRef.current + 1) % 16;
 
-      audioCtxRef.current = ctx;
-      masterGainRef.current = masterGain;
-
-      const isHidden = isDocumentHidden();
-      const canUnlock = !effectiveMutedRef.current && !isHidden;
-      const shouldRun = isPlayingRef.current && canUnlock;
-      if (canUnlock && isResumableAudioState(ctx.state)) {
-        attachUnlock(ctx);
-      }
-      if (!shouldRun && ctx.state === 'running') {
-        suspendAudioContext(ctx);
+      // 1. Tribal kick / stomp drum on beats 0, 4, 6, 8, 12
+      if (step === 0 || step === 4 || step === 6 || step === 8 || step === 12) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(step % 4 === 0 ? 128 : 105, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.13);
+        g.gain.setValueAtTime(0.42, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + 0.16);
       }
 
-      return ctx;
-    } catch {
-      setUseFallback(true);
-      useFallbackRef.current = true;
-      return null;
-    }
-  };
-
-  const stopWebAudioSource = (): void => {
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.stop();
-        sourceNodeRef.current.disconnect();
-      } catch (_) {
-        // Node may already be stopped
+      // 2. Crisp savanna shaker on off-beats
+      if (noiseBufRef.current && (step % 2 === 1 || step === 14)) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBufRef.current;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 4200;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(step % 4 === 3 ? 0.14 : 0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        src.connect(hp);
+        hp.connect(g);
+        g.connect(master);
+        src.start(now);
       }
-      sourceNodeRef.current = null;
-    }
-    if (trackGainRef.current) {
-      try {
-        trackGainRef.current.disconnect();
-      } catch (_) {
-        // Gain node may already be disconnected
+
+      // 3. Warm wooden marimba melody
+      const mFreq = MELODY_HZ[step];
+      if (mFreq > 0) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(mFreq, now);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + 0.2);
       }
-      trackGainRef.current = null;
-    }
-  };
 
-  const startWebAudioLoop = (): void => {
-    if (useFallbackRef.current) return;
-
-    const ctx = getOrCreateContext();
-    const loopResult = loopResultRef.current;
-    const masterGain = masterGainRef.current;
-    if (!ctx || !loopResult || !masterGain) return;
-
-    stopWebAudioSource();
-
-    const isHidden = isDocumentHidden();
-    if (!isPlayingRef.current || effectiveMutedRef.current || isHidden) {
-      if (ctx.state === 'running') {
-        suspendAudioContext(ctx);
-      }
-      return;
-    }
-
-    if (isResumableAudioState(ctx.state)) {
-      resumeOrAttachUnlock(ctx);
-    } else if (ctx.state === 'running') {
-      unlockCleanupRef.current?.();
-    }
-
-    const source = ctx.createBufferSource();
-    source.buffer = loopResult.buffer;
-    source.loop = true;
-    source.loopStart = loopResult.loopStartSec;
-    source.loopEnd = loopResult.loopEndSec;
-
-    // 25ms initial anti-click fade-in
-    const trackGain = ctx.createGain();
-    const now = Number.isFinite(ctx.currentTime)
-      ? Math.max(0, ctx.currentTime)
-      : 0;
-    trackGain.gain.setValueAtTime(0, now);
-    trackGain.gain.linearRampToValueAtTime(1, now + DECLICK_RAMP_SEC);
-
-    source.connect(trackGain);
-    trackGain.connect(masterGain);
-
-    source.onended = () => {
-      try {
-        source.disconnect();
-        trackGain.disconnect();
-      } catch (_) {
-        // Safe disconnection cleanup
+      // 4. Deep rhythmic bass
+      const bFreq = BASS_HZ[step];
+      if (bFreq > 0) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(bFreq, now);
+        g.gain.setValueAtTime(0.24, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + 0.22);
       }
     };
 
-    source.start(0);
-    sourceNodeRef.current = source;
-    trackGainRef.current = trackGain;
-  };
+    timerRef.current = window.setInterval(playStep, STEP_MS);
 
-  // Fetch and decode audio file when URL changes
-  useEffect(() => {
-    setUseFallback(false);
-    useFallbackRef.current = false;
-    stopWebAudioSource();
-    loopResultRef.current = null;
-
-    if (!url) {
-      return;
-    }
-
-    let isCancelled = false;
-    const abortController = new AbortController();
-
-    fetch(url, {
-      mode: 'cors',
-      credentials: 'omit',
-      signal: abortController.signal,
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-        return res.arrayBuffer();
-      })
-      .then((arrayBuffer) => {
-        const ctx = getOrCreateContext();
-        if (!ctx) throw new Error('AudioContext unavailable');
-        return ctx.decodeAudioData(arrayBuffer);
-      })
-      .then((decodedBuffer) => {
-        if (isCancelled || abortController.signal.aborted) return;
-        const ctx = getOrCreateContext();
-        if (!ctx) return;
-        const boundaries = scanAudioBoundaries(decodedBuffer);
-        loopResultRef.current = createSeamlessLoopBuffer(
-          ctx,
-          decodedBuffer,
-          boundaries,
-          DEFAULT_CROSSFADE_SEC,
-        );
-        if (
-          isPlayingRef.current &&
-          !effectiveMutedRef.current &&
-          !isDocumentHidden()
-        ) {
-          startWebAudioLoop();
-        }
-      })
-      .catch((err: unknown) => {
-        if (isCancelled || abortController.signal.aborted) return;
-        console.warn(
-          '[BackgroundMusic] Web Audio load failed, falling back to HTML5 audio:',
-          err,
-        );
-        unlockCleanupRef.current?.();
-        if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-          void audioCtxRef.current.close().catch(() => {
-            // Ignore close() errors when tearing down Web Audio for HTML5 fallback.
-          });
-          audioCtxRef.current = null;
-          masterGainRef.current = null;
-        }
-        setUseFallback(true);
-        useFallbackRef.current = true;
-      });
+    const onVisChange = () => {
+      const ctx = ctxRef.current;
+      if (!ctx) return;
+      if (document.hidden) {
+        ctx.suspend().catch(() => {});
+      } else if (stateRef.current.isPlaying && !stateRef.current.isMuted) {
+        ctx.resume().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
 
     return () => {
-      isCancelled = true;
-      abortController.abort();
-      stopWebAudioSource();
-      unlockCleanupRef.current?.();
-      loopResultRef.current = null;
-    };
-  }, [url]);
-
-  const syncFallbackPlayback = (
-    playing: boolean,
-    muted: boolean,
-    hidden: boolean,
-  ): void => {
-    const audio = fallbackAudioRef.current;
-    if (!audio) return;
-    if (playing && !muted && !hidden) {
-      void audio
-        .play()
-        .then(() => unlockCleanupRef.current?.())
-        .catch(() => attachFallbackUnlock(audio));
-    } else {
-      unlockCleanupRef.current?.();
-      audio.pause();
-    }
-  };
-
-  const syncWebAudioPlayback = (
-    playing: boolean,
-    muted: boolean,
-    hidden: boolean,
-  ): void => {
-    const ctx = audioCtxRef.current;
-    if (!ctx || ctx.state === 'closed') return;
-    clearMuteSuspendTimer();
-    if (playing && !muted && !hidden) {
-      if (!sourceNodeRef.current && loopResultRef.current) {
-        startWebAudioLoop();
-      } else if (isResumableAudioState(ctx.state)) {
-        resumeOrAttachUnlock(ctx);
-      } else if (ctx.state === 'running') {
-        unlockCleanupRef.current?.();
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
       }
-      return;
-    }
-    if (muted || hidden) {
-      unlockCleanupRef.current?.();
-    } else if (isResumableAudioState(ctx.state) && !unlockCleanupRef.current) {
-      attachUnlock(ctx);
-    }
-    if (ctx.state !== 'running') return;
-    if (hidden || !playing) {
-      suspendAudioContext(ctx);
-      return;
-    }
-    muteSuspendTimerRef.current = setTimeout(
-      () => {
-        muteSuspendTimerRef.current = null;
-        if (
-          audioCtxRef.current === ctx &&
-          ctx.state === 'running' &&
-          (!isPlayingRef.current ||
-            effectiveMutedRef.current ||
-            isDocumentHidden())
-        ) {
-          suspendAudioContext(ctx);
-        }
-      },
-      Math.ceil(VOLUME_TIME_CONSTANT_SEC * 6 * 1000),
-    );
-  };
-
-  // Handle Play/Pause with true pause & resume (and suspend when hidden or muted)
-  useEffect(() => {
-    const isHidden = isDocumentHidden();
-    if (useFallback) {
-      syncFallbackPlayback(isPlaying, effectiveMuted, isHidden);
-      return;
-    }
-    syncWebAudioPlayback(isPlaying, effectiveMuted, isHidden);
-  }, [isPlaying, effectiveMuted, useFallback]);
-
-  // Handle tab visibility changes (suspend on hide, resume on visible)
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (useFallback) {
-        syncFallbackPlayback(
-          isPlayingRef.current,
-          effectiveMutedRef.current,
-          document.hidden,
-        );
-        return;
+      for (const ev of events) {
+        window.removeEventListener(ev, onUnlock);
       }
-      syncWebAudioPlayback(
-        isPlayingRef.current,
-        effectiveMutedRef.current,
-        document.hidden,
-      );
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [useFallback]);
-
-  // Handle Volume & Mute with de-zippering
-  useEffect(() => {
-    const targetGain = effectiveMuted ? 0 : sanitizedVolume;
-
-    if (useFallback) {
-      if (fallbackAudioRef.current) {
-        fallbackAudioRef.current.muted = effectiveMuted;
-        fallbackAudioRef.current.volume = targetGain;
-      }
-      return;
-    }
-
-    const ctx = audioCtxRef.current;
-    const masterGain = masterGainRef.current;
-    if (
-      ctx &&
-      masterGain &&
-      ctx.state !== 'closed' &&
-      Number.isFinite(ctx.currentTime)
-    ) {
-      masterGain.gain.setTargetAtTime(
-        targetGain,
-        Math.max(0, ctx.currentTime),
-        VOLUME_TIME_CONSTANT_SEC,
-      );
-    }
-  }, [effectiveMuted, sanitizedVolume, useFallback]);
-
-  // Cleanup on component unmount
-  useEffect(() => {
-    return () => {
-      clearMuteSuspendTimer();
-      stopWebAudioSource();
-      unlockCleanupRef.current?.();
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-        void audioCtxRef.current.close().catch(() => {
-          // Ignore close() errors during component unmount cleanup.
-        });
-        audioCtxRef.current = null;
+      document.removeEventListener('visibilitychange', onVisChange);
+      if (ctxRef.current) {
+        ctxRef.current.close().catch(() => {});
+        ctxRef.current = null;
         masterGainRef.current = null;
       }
-      loopResultRef.current = null;
     };
   }, []);
 
-  if (useFallback && url) {
-    return (
-      <audio
-        ref={fallbackAudioRef}
-        src={url}
-        loop
-        muted={effectiveMuted}
-        autoPlay={isPlaying && !effectiveMuted && !isDocumentHidden()}
-        style={{display: 'none'}}
-      />
-    );
-  }
+  useEffect(() => {
+    const master = masterGainRef.current;
+    const ctx = ctxRef.current;
+    if (!master || !ctx) return;
+    const target = isPlaying && !isMuted ? Math.max(0, Math.min(1, volume)) : 0;
+    master.gain.setTargetAtTime(target, ctx.currentTime, 0.04);
+    if (isPlaying && !isMuted && ctx.state === 'suspended' && !document.hidden) {
+      ctx.resume().catch(() => {});
+    }
+  }, [isPlaying, isMuted, volume]);
 
   return null;
-}
+};
 
-// tslint:disable-next-line:no-default-export
+export {BackgroundMusic};
 export default BackgroundMusic;

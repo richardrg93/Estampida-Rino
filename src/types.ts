@@ -46,7 +46,9 @@ export type ObstacleKind =
   | 'mud'
   | 'barricade'
   | 'ramp'
-  | 'fruit';
+  | 'fruit'
+  | 'heartPickup'
+  | 'magnetPickup';
 
 /** Time-of-day dynamic lighting phases. */
 export type DayPhase = 'day' | 'sunset' | 'twilight';
@@ -94,6 +96,7 @@ export interface RunnerHudSnapshot {
   fury: number; // 0..100
   stampedeActive: boolean;
   stampedeTimerNorm: number; // 0..1
+  magnetRemaining: number; // seconds remaining (0 when inactive)
   surgeActive: boolean;
   dayPhase: DayPhase;
   countdownText: string; // '' when running

@@ -728,7 +728,10 @@ export function ObstacleMesh({
   const ringRef = useRef<THREE.Mesh>(null);
 
   useFrame(({clock}) => {
-    if (kind === 'fruit' && fruitRef.current) {
+    if (
+      (kind === 'fruit' || kind === 'heartPickup' || kind === 'magnetPickup') &&
+      fruitRef.current
+    ) {
       const t = clock.getElapsedTime();
       fruitRef.current.rotation.y = t * 2.6;
       fruitRef.current.position.y = 1.25 + Math.sin(t * 4.2) * 0.2;
@@ -1118,6 +1121,118 @@ export function ObstacleMesh({
             toneMapped={false}
           />
         </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'heartPickup') {
+    // Glowing ruby healing heart pickup (+1 heart)
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.25, 0]}>
+          {/* Left lobe */}
+          <mesh position={[-0.24, 0.2, 0]} castShadow>
+            <dodecahedronGeometry args={[0.36, 0]} />
+            <meshStandardMaterial
+              color="#ef4444"
+              emissive="#ff2a55"
+              emissiveIntensity={1.5}
+              roughness={0.22}
+              metalness={0.2}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Right lobe */}
+          <mesh position={[0.24, 0.2, 0]} castShadow>
+            <dodecahedronGeometry args={[0.36, 0]} />
+            <meshStandardMaterial
+              color="#ef4444"
+              emissive="#ff2a55"
+              emissiveIntensity={1.5}
+              roughness={0.22}
+              metalness={0.2}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Bottom pointed tip */}
+          <mesh position={[0, -0.18, 0]} rotation={[0, 0, Math.PI]} castShadow>
+            <coneGeometry args={[0.52, 0.68, 6]} />
+            <meshStandardMaterial
+              color="#dc2626"
+              emissive="#ff2a55"
+              emissiveIntensity={1.4}
+              roughness={0.25}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Pulsing pink aura ring */}
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.88, 0.065, 6, 16]} />
+            <meshBasicMaterial color="#fda4af" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (kind === 'magnetPickup') {
+    // Glowing electric-cyan horseshoe fruit magnet pickup (8s)
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.25, 0]}>
+          {/* Curved U arch */}
+          <mesh position={[0, 0.12, 0]} rotation={[0, 0, 0]} castShadow>
+            <torusGeometry args={[0.42, 0.16, 6, 12, Math.PI]} />
+            <meshStandardMaterial
+              color="#06b6d4"
+              emissive="#22d3ee"
+              emissiveIntensity={1.5}
+              roughness={0.25}
+              metalness={0.4}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Left pole */}
+          <mesh position={[-0.42, -0.16, 0]} castShadow>
+            <boxGeometry args={[0.26, 0.44, 0.26]} />
+            <meshStandardMaterial
+              color="#0891b2"
+              emissive="#06b6d4"
+              emissiveIntensity={1.2}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Right pole */}
+          <mesh position={[0.42, -0.16, 0]} castShadow>
+            <boxGeometry args={[0.26, 0.44, 0.26]} />
+            <meshStandardMaterial
+              color="#0891b2"
+              emissive="#06b6d4"
+              emissiveIntensity={1.2}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Bright magnetic tips */}
+          <mesh position={[-0.42, -0.42, 0]}>
+            <boxGeometry args={[0.28, 0.16, 0.28]} />
+            <meshStandardMaterial color="#f8fafc" emissive="#e0f2fe" emissiveIntensity={1.3} toneMapped={false} />
+          </mesh>
+          <mesh position={[0.42, -0.42, 0]}>
+            <boxGeometry args={[0.28, 0.16, 0.28]} />
+            <meshStandardMaterial color="#f8fafc" emissive="#e0f2fe" emissiveIntensity={1.3} toneMapped={false} />
+          </mesh>
+          {/* Pulsing cyan field ring */}
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.9, 0.065, 6, 16]} />
+            <meshBasicMaterial color="#67e8f9" toneMapped={false} />
+          </mesh>
+        </group>
       </group>
     );
   }

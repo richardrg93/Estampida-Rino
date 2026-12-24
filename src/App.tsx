@@ -2,9 +2,12 @@
 /* eslint-disable */
 import {
   Info,
+  Magnet,
   Play,
   RotateCw,
+  Sparkles,
   Trophy,
+  Vibrate,
   Volume2,
   VolumeX,
   Zap,
@@ -23,6 +26,7 @@ import {
 } from './TouchControls';
 import type {FloatingPopup, RunnerHudSnapshot} from './types';
 import BackgroundMusic from './utils/BackgroundMusic';
+import {haptics} from './utils/haptics';
 import {
   gameAudio,
   GameState,
@@ -50,6 +54,7 @@ const INITIAL_HUD: RunnerHudSnapshot = {
   fury: 0,
   stampedeActive: false,
   stampedeTimerNorm: 0,
+  magnetRemaining: 0,
   surgeActive: false,
   dayPhase: 'day',
   countdownText: '',
@@ -115,6 +120,15 @@ export default function App() {
   const [sfxMuted, setSfxMuted] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [assistOn, setAssistOn] = useState(false);
+  const [hapticsOn, setHapticsOn] = useState(() => haptics.isEnabled());
+  const [graphicsQuality, setGraphicsQuality] = useState<'high' | 'low'>(() => {
+    try {
+      const saved = localStorage.getItem('rhino_stampede_quality');
+      return saved === 'low' ? 'low' : 'high';
+    } catch {
+      return 'high';
+    }
+  });
   const assistOnRef = useRef(assistOn);
   assistOnRef.current = assistOn;
 
@@ -299,6 +313,52 @@ export default function App() {
     gameAudio.playCrispClick();
   }, []);
 
+  const handleToggleQuality = useCallback(() => {
+    setGraphicsQuality((prev) => {
+      const next = prev === 'high' ? 'low' : 'high';
+      try {
+        localStorage.setItem('rhino_stampede_quality', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    gameAudio.playCrispClick();
+  }, []);
+
+  const handleToggleHaptics = useCallback(() => {
+    setHapticsOn((prev) => {
+      const next = !prev;
+      haptics.setEnabled(next);
+      return next;
+    });
+    gameAudio.playCrispClick();
+  }, []);
+
+  // Native Android Back button integration (dispatched by MainActivity.java)
+  useEffect(() => {
+    const onAndroidBack = (ev: Event) => {
+      if (isHowToPlayOpen) {
+        ev.preventDefault();
+        setIsHowToPlayOpen(false);
+        gameAudio.playCrispClick();
+      } else if (isGameMenuOpen) {
+        ev.preventDefault();
+        setIsGameMenuOpen(false);
+        gameAudio.playCrispClick();
+      } else if (gameStateRef.current.status === 'PLAYING') {
+        ev.preventDefault();
+        setIsGameMenuOpen(true);
+        gameAudio.playCrispClick();
+      } else if (gameStateRef.current.status === 'GAME_OVER') {
+        ev.preventDefault();
+        handleQuitToMenu();
+      }
+    };
+    window.addEventListener('android-back', onAndroidBack);
+    return () => window.removeEventListener('android-back', onAndroidBack);
+  }, [isHowToPlayOpen, isGameMenuOpen, handleQuitToMenu]);
+
   // --- PLAYGROUND SDK SCORE & LIFECYCLE REPORTING ---
   usePlaygroundGameLifecycle(gameState, sdk);
 
@@ -384,6 +444,14 @@ export default function App() {
               </div>
             )}
 
+            {/* Active Magnet Timer */}
+            {hud.magnetRemaining > 0 && (
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500 text-slate-950 text-[11px] sm:text-xs font-black whitespace-nowrap shadow-sm animate-pulse">
+                <Magnet size={12} className="shrink-0" />
+                <span className="tabular-nums">{hud.magnetRemaining}s</span>
+              </div>
+            )}
+
             {/* Fury Meter Bar */}
             <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-400/50 shrink-0">
               <Zap
@@ -439,6 +507,7 @@ export default function App() {
           isPausedOverlay={isGameMenuOpen || isHowToPlayOpen}
           assistOnRef={assistOnRef}
           bestScoreRef={bestScoreRef}
+          graphicsQuality={graphicsQuality}
           onHudUpdate={setHud}
           onSpawnPopup={handleSpawnPopup}
           onTogglePause={handleTogglePause}
@@ -634,6 +703,23 @@ export default function App() {
               </div>
             </div>
 
+            <div className="w-full flex items-center justify-center gap-2 [@media(max-height:450px)]:hidden">
+              <button
+                type="button"
+                onClick={handleToggleQuality}
+                className="px-3 py-1 rounded-full bg-[#472512] hover:bg-[#5c3018] border border-amber-500/50 text-amber-200 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer">
+                <Sparkles size={13} className="text-amber-300" />
+                Gráficos: {graphicsQuality === 'high' ? 'Alto' : 'Fluido (60 FPS)'}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleHaptics}
+                className="px-3 py-1 rounded-full bg-[#472512] hover:bg-[#5c3018] border border-amber-500/50 text-amber-200 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer">
+                <Vibrate size={13} className="text-amber-300" />
+                Vibración: {hapticsOn ? 'Sí' : 'No'}
+              </button>
+            </div>
+
             <div className="text-[11px] text-amber-200/80 text-center font-bold [@media(max-height:450px)]:hidden">
               {isMobile
                 ? 'Arrastra a la izquierda para girar · Botones Saltar y Estampida a la derecha'
@@ -702,6 +788,20 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={handleToggleQuality}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                <Sparkles size={15} />
+                Gráficos: {graphicsQuality === 'high' ? 'Alto' : 'Fluido'}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleHaptics}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                <Vibrate size={15} />
+                Vibración: {hapticsOn ? 'Sí' : 'No'}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setAssistOn((prev) => !prev);
@@ -748,9 +848,11 @@ export default function App() {
                 Corazón y reinician el combo. ¡Usa las rampas para volar alto!
               </div>
               <div className="rounded-xl bg-yellow-900/50 border border-yellow-300/60 p-2.5">
-                <strong className="text-yellow-300">MODO ESTAMPIDA:</strong>{' '}
-                Recoge frutas doradas (+20% Furia). Al 100%, desata 5 s de
-                Estampida invencible para destrozar incluso rocas gigantes.
+                <strong className="text-yellow-300">POWER-UPS Y ESTAMPIDA:</strong>{' '}
+                Frutas doradas (+20% Furia),{' '}
+                <strong className="text-rose-300">Corazones rubí</strong> (+1 vida) e{' '}
+                <strong className="text-cyan-300">Imán</strong> (atrae frutas 8s). Al 100% de
+                Furia desatas 5s de Estampida invencible.
               </div>
               <div className="rounded-xl bg-[#402010] border border-amber-600/50 p-2.5 text-amber-200">
                 <strong>Controles:</strong> Joystick táctil izquierdo (o A/D y

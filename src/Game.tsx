@@ -34,6 +34,7 @@ import type {
   RunnerObstacle,
 } from './types';
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
+import {haptics} from './utils/haptics';
 
 declare interface PlaygroundWindow extends Window {
   __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
@@ -283,6 +284,8 @@ function getObstacleBounds(kind: ObstacleKind, scale = 1) {
     case 'ramp':
       return {halfW: 1.28 * scale, halfH: 0.9 * scale, halfD: 1.6 * scale};
     case 'fruit':
+    case 'heartPickup':
+    case 'magnetPickup':
       return {halfW: 0.95, halfH: 1.08, halfD: 0.95};
   }
 }
@@ -336,6 +339,10 @@ function getDebrisColors(kind: ObstacleKind): string[] {
       return ['#3d2518', '#2c1a11', '#5c3823'];
     case 'fruit':
       return ['#ffcf3d', '#fff199', '#3fa34d'];
+    case 'heartPickup':
+      return ['#ef4444', '#fda4af', '#fff1f2'];
+    case 'magnetPickup':
+      return ['#06b6d4', '#67e8f9', '#f8fafc'];
     default:
       return ['#d18a3f', '#f0b662'];
   }
@@ -609,6 +616,7 @@ function Scene({
     fury: 0,
     stampedeActive: false,
     stampedeTimer: 0,
+    magnetTimer: 0,
     surgeTimer: 0,
     dayPhase: 'day' as DayPhase,
     landingRingTime: 0,
@@ -756,6 +764,7 @@ function Scene({
         stampedeTimerNorm: s.stampedeActive
           ? Math.max(0, Math.min(1, s.stampedeTimer / getConfig('stampedeDuration')))
           : 0,
+        magnetRemaining: Math.ceil(s.magnetTimer),
         surgeActive: s.surgeTimer > 0,
         dayPhase: s.dayPhase,
         countdownText,
@@ -908,6 +917,17 @@ function Scene({
           added.push(makeObs('fruit', 0, zBase - 1.5));
           added.push(makeObs('boulder', -side * 3.6, zBase));
           added.push(makeObs('mud', side * 3.6, zBase - 11));
+        }
+
+        // Occasional healing heart or fruit magnet power-up on a safe offset
+        const pRoll = Math.random();
+        const needsHeart = s.hearts < s.maxHearts;
+        if (needsHeart && pRoll < 0.16) {
+          const lane = LANE_X[Math.floor(Math.random() * 3)];
+          added.push(makeObs('heartPickup', lane, zBase - 15));
+        } else if (s.magnetTimer <= 0 && pRoll >= 0.16 && pRoll < 0.27) {
+          const lane = LANE_X[Math.floor(Math.random() * 3)];
+          added.push(makeObs('magnetPickup', lane, zBase - 15));
         }
       }
 
@@ -1169,8 +1189,13 @@ function Scene({
       emitWorldPopup(s.rhinoX, 2.7, 0, '¡ESTAMPIDA!', 'gold', 'INVENCIBLE');
       gameAudio.playPowerupChime();
       gameAudio.playJumpLandingThud();
+      haptics.stampede();
       spawnDust(s.rhinoX, 0.2, 0, 18, '#ffcf3d', 1.85, 1.35);
       pushHud('');
+    }
+
+    if (s.magnetTimer > 0 && activeRun) {
+      s.magnetTimer = Math.max(0, s.magnetTimer - dt);
     }
 
     if (s.stampedeActive && activeRun) {
@@ -1225,6 +1250,7 @@ function Scene({
       s.jumpBuffer = 0;
       s.squashY = 1.26;
       gameAudio.playRetroJump();
+      haptics.tap();
       spawnDust(s.rhinoX, 0.05, 0.4, 12, '#e3b87e', 1.25, 1.1);
     }
 
@@ -1304,6 +1330,19 @@ function Scene({
       const obs = obsList[i];
       obs.z += s.speed * dt;
 
+      // Active Fruit Magnet: pull golden fruits smoothly across lanes toward the rhino!
+      if (
+        activeRun &&
+        !obs.smashed &&
+        obs.kind === 'fruit' &&
+        s.magnetTimer > 0 &&
+        obs.z > -24 &&
+        obs.z < 3.5
+      ) {
+        obs.x += (s.rhinoX - obs.x) * Math.min(1, 9.5 * dt);
+        obs.z += (0 - obs.z) * Math.min(1, 4.5 * dt);
+      }
+
       const meshGroup = obstacleRefs.current.get(obs.id);
       if (meshGroup) {
         meshGroup.position.set(obs.x, obs.y, obs.z);
@@ -1331,7 +1370,44 @@ function Scene({
             spawnDust(obs.x, 1.2, obs.z, 12, '#ffdf6b', 1.3, 1.1);
             spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
             gameAudio.playCoinPickup();
+            haptics.pickup();
             emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', '+20% FURIA');
+          }
+        } else if (obs.kind === 'heartPickup') {
+          const hitX = dx < obs.halfW * 1.38 * assistBonus + 0.92;
+          const hitZ = dz < obs.halfD * 1.38 * assistBonus + 1.08;
+          const hitY = s.rhinoY < 3.2;
+          if (hitX && hitZ && hitY) {
+            obs.smashed = true;
+            listChanged = true;
+            spawnDust(obs.x, 1.2, obs.z, 14, '#fda4af', 1.4, 1.15);
+            spawnDebris(obs.x, 1.1, obs.z, 'heartPickup', 10, 0.85);
+            gameAudio.playPowerupChime();
+            haptics.pickup();
+            if (s.hearts < s.maxHearts) {
+              s.hearts = Math.min(s.maxHearts, s.hearts + 1);
+              pushToast('+1 CORAZÓN RECUPERADO', 'gold');
+              emitWorldPopup(obs.x, 2.1, obs.z, '+1 CORAZÓN', 'gold', '¡VIDA EXTRA!');
+            } else {
+              const pts = 300 * s.combo;
+              s.scoreFloat += pts;
+              emitWorldPopup(obs.x, 2.1, obs.z, `+${pts}`, 'gold', '¡VIDA LLENA!');
+            }
+          }
+        } else if (obs.kind === 'magnetPickup') {
+          const hitX = dx < obs.halfW * 1.38 * assistBonus + 0.92;
+          const hitZ = dz < obs.halfD * 1.38 * assistBonus + 1.08;
+          const hitY = s.rhinoY < 3.2;
+          if (hitX && hitZ && hitY) {
+            obs.smashed = true;
+            listChanged = true;
+            s.magnetTimer = 8.0;
+            spawnDust(obs.x, 1.2, obs.z, 16, '#67e8f9', 1.45, 1.2);
+            spawnDebris(obs.x, 1.1, obs.z, 'magnetPickup', 10, 0.85);
+            gameAudio.playPowerupChime();
+            haptics.pickup();
+            pushToast('¡IMÁN DE FRUTAS! 8s', 'info');
+            emitWorldPopup(obs.x, 2.2, obs.z, '¡IMÁN!', 'surge', '8 SEGUNDOS');
           }
         } else if (obs.kind === 'ramp') {
           const hitX = dx < obs.halfW + 0.72;
@@ -1348,6 +1424,7 @@ function Scene({
             s.shakeAmp = Math.max(s.shakeAmp, 0.16);
             spawnDust(obs.x, 0.35, obs.z, 14, '#ffe382', 1.5, 1.2);
             gameAudio.playRetroJump();
+            haptics.tap();
             emitWorldPopup(obs.x, 2.2, obs.z, `+${rampPts}`, 'surge', '¡IMPULSO!');
           }
         } else if (isDestructible(obs.kind)) {
@@ -1401,6 +1478,7 @@ function Scene({
             );
             spawnDust(obs.x, 0.35, obs.z, large ? 13 : 9, '#edd09c', 1.35, large ? 1.25 : 1);
             gameAudio.playMeleePunch();
+            haptics.smash(large);
             if (large) {
               gameAudio.playJumpLandingThud();
             }
@@ -1486,6 +1564,7 @@ function Scene({
               );
               gameAudio.playChiptuneExplosion();
               gameAudio.playShieldBlock();
+              haptics.smash(true);
               emitWorldPopup(
                 obs.x,
                 2.2,
@@ -1512,6 +1591,7 @@ function Scene({
               }
               gameAudio.playGeneralDamage();
               gameAudio.playJumpLandingThud();
+              haptics.hurt();
 
               if (s.hearts <= 0) {
                 s.ended = true;
@@ -2203,6 +2283,7 @@ export function Game({
   isPausedOverlay,
   assistOnRef,
   bestScoreRef,
+  graphicsQuality,
   onHudUpdate,
   onSpawnPopup,
   onTogglePause,
@@ -2216,6 +2297,7 @@ export function Game({
   isPausedOverlay: boolean;
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
+  graphicsQuality: 'high' | 'low';
   onHudUpdate: (snap: RunnerHudSnapshot) => void;
   onSpawnPopup: (popup: FloatingPopup) => void;
   onTogglePause: () => void;
@@ -2285,8 +2367,8 @@ export function Game({
                   ? 'demand'
                   : 'always'
             }
-            shadows
-            dpr={[1, 1.25]}
+            shadows={graphicsQuality === 'high'}
+            dpr={graphicsQuality === 'high' ? [1, 1.25] : 1}
             camera={INITIAL_CAMERA}
             gl={createGlRenderer}
             style={{width: '100%', height: '100%'}}>
@@ -2314,14 +2396,16 @@ export function Game({
                 />
               </Physics>
 
-              <EffectComposer multisampling={4}>
-                <Bloom
-                  luminanceThreshold={1.08}
-                  luminanceSmoothing={0.85}
-                  intensity={0.42}
-                  mipmapBlur
-                />
-              </EffectComposer>
+              {graphicsQuality === 'high' && (
+                <EffectComposer multisampling={2}>
+                  <Bloom
+                    luminanceThreshold={1.08}
+                    luminanceSmoothing={0.85}
+                    intensity={0.42}
+                    mipmapBlur
+                  />
+                </EffectComposer>
+              )}
             </Suspense>
           </Canvas>
         </CanvasErrorBoundary>
