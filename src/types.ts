@@ -104,4 +104,6 @@ export interface RunnerHudSnapshot {
   toastTone: 'gold' | 'wood' | 'danger' | 'info';
   toastSeq: number;
   smashedCount: number;
+  runFruits: number;
+  revivedUsed: boolean;
 }

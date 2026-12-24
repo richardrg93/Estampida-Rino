@@ -3,6 +3,7 @@ import React, {useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {THEME} from '../constants';
 import type {ObstacleKind} from '../types';
+import {getSkinById, type RhinoSkinDef} from '../utils/shop';
 
 /** Deterministic RNG for procedural texture baking and scenery placement. */
 export function createSeededRng(seed: number): () => number {
@@ -328,14 +329,17 @@ export interface RhinoAnimRefs {
  */
 export function RhinoModel({
   animRefs,
+  skin = getSkinById('classic'),
 }: {
   animRefs: React.MutableRefObject<RhinoAnimRefs>;
+  skin?: RhinoSkinDef;
 }) {
   const setRef =
     <K extends keyof RhinoAnimRefs>(key: K) =>
     (node: RhinoAnimRefs[K]) => {
       animRefs.current[key] = node;
     };
+  const isSpider = skin.id === 'spider';
 
   return (
     <group ref={setRef('root')}>
@@ -345,8 +349,11 @@ export function RhinoModel({
           <boxGeometry args={[1.42, 1.18, 2.05]} />
           <meshStandardMaterial
             ref={setRef('bodyMat')}
-            color={THEME.rhinoBody}
-            roughness={0.82}
+            color={skin.body}
+            emissive={skin.bodyEmissive}
+            emissiveIntensity={skin.bodyEmissiveBase}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
@@ -356,18 +363,52 @@ export function RhinoModel({
           <boxGeometry args={[1.18, 0.24, 1.72]} />
           <meshStandardMaterial
             ref={setRef('darkMat')}
-            color={THEME.rhinoDark}
-            roughness={0.8}
+            color={skin.dark}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
+
+        {/* Spider-Rino iconic black spider emblem & web trim on the back (visible from 3rd person!) */}
+        {isSpider && (
+          <group position={[0, 2.11, 0.06]}>
+            {/* Spider abdomen + head */}
+            <mesh position={[0, 0, 0.16]}>
+              <boxGeometry args={[0.24, 0.04, 0.34]} />
+              <meshStandardMaterial color="#0f172a" roughness={0.4} />
+            </mesh>
+            <mesh position={[0, 0, -0.1]}>
+              <boxGeometry args={[0.16, 0.04, 0.16]} />
+              <meshStandardMaterial color="#0f172a" roughness={0.4} />
+            </mesh>
+            {/* 4 pairs of stylized spider legs */}
+            {[-0.18, -0.02, 0.14, 0.3].map((zOff, i) => (
+              <React.Fragment key={i}>
+                <mesh
+                  position={[-0.28, 0, zOff]}
+                  rotation={[0, i < 2 ? 0.38 : -0.38, 0]}>
+                  <boxGeometry args={[0.38, 0.035, 0.06]} />
+                  <meshStandardMaterial color="#0f172a" roughness={0.4} />
+                </mesh>
+                <mesh
+                  position={[0.28, 0, zOff]}
+                  rotation={[0, i < 2 ? -0.38 : 0.38, 0]}>
+                  <boxGeometry args={[0.38, 0.035, 0.06]} />
+                  <meshStandardMaterial color="#0f172a" roughness={0.4} />
+                </mesh>
+              </React.Fragment>
+            ))}
+          </group>
+        )}
 
         {/* Prominent muscular shoulder hump */}
         <mesh position={[0, 1.82, -0.72]} rotation={[0.22, 0, 0]} castShadow>
           <boxGeometry args={[1.52, 0.78, 0.85]} />
           <meshStandardMaterial
-            color={THEME.rhinoDark}
-            roughness={0.8}
+            color={isSpider ? skin.body : skin.dark}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
@@ -376,16 +417,18 @@ export function RhinoModel({
         <mesh position={[-0.74, 1.38, -0.45]} castShadow>
           <boxGeometry args={[0.14, 0.96, 0.68]} />
           <meshStandardMaterial
-            color={THEME.rhinoDark}
-            roughness={0.85}
+            color={skin.dark}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
         <mesh position={[0.74, 1.38, -0.45]} castShadow>
           <boxGeometry args={[0.14, 0.96, 0.68]} />
           <meshStandardMaterial
-            color={THEME.rhinoDark}
-            roughness={0.85}
+            color={skin.dark}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
@@ -394,18 +437,19 @@ export function RhinoModel({
         <mesh position={[0, 1.54, 0.86]} castShadow>
           <boxGeometry args={[1.48, 0.98, 0.72]} />
           <meshStandardMaterial
-            color={THEME.rhinoDark}
-            roughness={0.82}
+            color={skin.dark}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
             flatShading
           />
         </mesh>
 
-        {/* Lighter gray underbelly */}
+        {/* Underbelly */}
         <mesh position={[0, 0.82, 0.06]}>
           <boxGeometry args={[1.14, 0.2, 1.62]} />
           <meshStandardMaterial
-            color={THEME.rhinoBelly}
-            roughness={0.9}
+            color={skin.belly}
+            roughness={0.85}
             flatShading
           />
         </mesh>
@@ -416,8 +460,9 @@ export function RhinoModel({
           <mesh position={[0, 0.08, -0.34]} castShadow>
             <boxGeometry args={[1.08, 0.92, 0.84]} />
             <meshStandardMaterial
-              color={THEME.rhinoBody}
-              roughness={0.82}
+              color={skin.body}
+              metalness={skin.metalness}
+              roughness={skin.roughness}
               flatShading
             />
           </mesh>
@@ -426,8 +471,9 @@ export function RhinoModel({
           <mesh position={[0, -0.08, -0.92]} castShadow>
             <boxGeometry args={[0.88, 0.68, 0.62]} />
             <meshStandardMaterial
-              color={THEME.rhinoBelly}
-              roughness={0.82}
+              color={isSpider ? skin.body : skin.belly}
+              metalness={skin.metalness}
+              roughness={skin.roughness}
               flatShading
             />
           </mesh>
@@ -435,39 +481,53 @@ export function RhinoModel({
           {/* Snout lip / nostrils */}
           <mesh position={[-0.22, -0.14, -1.24]}>
             <boxGeometry args={[0.14, 0.12, 0.06]} />
-            <meshStandardMaterial color="#2a2d30" roughness={0.9} />
+            <meshStandardMaterial color="#18191b" roughness={0.9} />
           </mesh>
           <mesh position={[0.22, -0.14, -1.24]}>
             <boxGeometry args={[0.14, 0.12, 0.06]} />
-            <meshStandardMaterial color="#2a2d30" roughness={0.9} />
+            <meshStandardMaterial color="#18191b" roughness={0.9} />
           </mesh>
 
-          {/* Expressive low-poly eyes + fierce brow ridges */}
+          {/* Expressive low-poly eyes (Spider-Rino gets big glowing white mask lenses!) */}
           <mesh position={[-0.55, 0.16, -0.62]}>
-            <boxGeometry args={[0.08, 0.18, 0.18]} />
-            <meshStandardMaterial color="#ffffff" roughness={0.4} />
+            <boxGeometry args={[0.09, isSpider ? 0.24 : 0.18, isSpider ? 0.34 : 0.18]} />
+            <meshStandardMaterial
+              color="#ffffff"
+              emissive={isSpider ? '#ffffff' : '#000000'}
+              emissiveIntensity={isSpider ? 0.65 : 0}
+              roughness={0.3}
+            />
           </mesh>
-          <mesh position={[-0.57, 0.15, -0.65]}>
-            <boxGeometry args={[0.06, 0.1, 0.1]} />
-            <meshStandardMaterial color="#18191b" roughness={0.3} />
-          </mesh>
+          {!isSpider && (
+            <mesh position={[-0.57, 0.15, -0.65]}>
+              <boxGeometry args={[0.06, 0.1, 0.1]} />
+              <meshStandardMaterial color="#18191b" roughness={0.3} />
+            </mesh>
+          )}
           <mesh position={[0.55, 0.16, -0.62]}>
-            <boxGeometry args={[0.08, 0.18, 0.18]} />
-            <meshStandardMaterial color="#ffffff" roughness={0.4} />
+            <boxGeometry args={[0.09, isSpider ? 0.24 : 0.18, isSpider ? 0.34 : 0.18]} />
+            <meshStandardMaterial
+              color="#ffffff"
+              emissive={isSpider ? '#ffffff' : '#000000'}
+              emissiveIntensity={isSpider ? 0.65 : 0}
+              roughness={0.3}
+            />
           </mesh>
-          <mesh position={[0.57, 0.15, -0.65]}>
-            <boxGeometry args={[0.06, 0.1, 0.1]} />
-            <meshStandardMaterial color="#18191b" roughness={0.3} />
-          </mesh>
+          {!isSpider && (
+            <mesh position={[0.57, 0.15, -0.65]}>
+              <boxGeometry args={[0.06, 0.1, 0.1]} />
+              <meshStandardMaterial color="#18191b" roughness={0.3} />
+            </mesh>
+          )}
 
           {/* Determined angled brow */}
           <mesh position={[-0.55, 0.3, -0.62]} rotation={[0.24, 0, 0]}>
-            <boxGeometry args={[0.12, 0.1, 0.34]} />
-            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+            <boxGeometry args={[0.12, 0.1, 0.36]} />
+            <meshStandardMaterial color={isSpider ? '#0f172a' : skin.dark} flatShading />
           </mesh>
           <mesh position={[0.55, 0.3, -0.62]} rotation={[0.24, 0, 0]}>
-            <boxGeometry args={[0.12, 0.1, 0.34]} />
-            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+            <boxGeometry args={[0.12, 0.1, 0.36]} />
+            <meshStandardMaterial color={isSpider ? '#0f172a' : skin.dark} flatShading />
           </mesh>
 
           {/* Ears */}
@@ -477,13 +537,13 @@ export function RhinoModel({
               rotation={[0.2, 0.2, 0.36]}
               castShadow>
               <boxGeometry args={[0.18, 0.34, 0.12]} />
-              <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+              <meshStandardMaterial color={isSpider ? skin.body : skin.dark} flatShading />
             </mesh>
             <mesh
               position={[-0.08, 0.16, -0.05]}
               rotation={[0.2, 0.2, 0.36]}>
               <boxGeometry args={[0.1, 0.22, 0.06]} />
-              <meshStandardMaterial color="#c4948a" flatShading />
+              <meshStandardMaterial color={isSpider ? '#1d4ed8' : '#c4948a'} flatShading />
             </mesh>
           </group>
           <group ref={setRef('earR')} position={[0.44, 0.56, -0.14]}>
@@ -492,17 +552,17 @@ export function RhinoModel({
               rotation={[0.2, -0.2, -0.36]}
               castShadow>
               <boxGeometry args={[0.18, 0.34, 0.12]} />
-              <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+              <meshStandardMaterial color={isSpider ? skin.body : skin.dark} flatShading />
             </mesh>
             <mesh
               position={[0.08, 0.16, -0.05]}
               rotation={[0.2, -0.2, -0.36]}>
               <boxGeometry args={[0.1, 0.22, 0.06]} />
-              <meshStandardMaterial color="#c4948a" flatShading />
+              <meshStandardMaterial color={isSpider ? '#1d4ed8' : '#c4948a'} flatShading />
             </mesh>
           </group>
 
-          {/* Prominent curved FRONT white ivory horn */}
+          {/* Prominent curved FRONT horn */}
           <mesh
             position={[0, 0.56, -1.18]}
             rotation={[-0.22, 0, 0]}
@@ -510,15 +570,15 @@ export function RhinoModel({
             <coneGeometry args={[0.23, 0.96, 6]} />
             <meshStandardMaterial
               ref={setRef('hornMain')}
-              color={THEME.rhinoHorn}
-              emissive="#ffaa00"
-              emissiveIntensity={0}
+              color={skin.horn}
+              emissive={skin.hornEmissive}
+              emissiveIntensity={skin.hornEmissiveBase}
               roughness={0.35}
               flatShading
               toneMapped={false}
             />
           </mesh>
-          {/* Second smaller REAR white horn */}
+          {/* Second smaller REAR horn */}
           <mesh
             position={[0, 0.44, -0.78]}
             rotation={[-0.12, 0, 0]}
@@ -526,9 +586,9 @@ export function RhinoModel({
             <coneGeometry args={[0.15, 0.52, 6]} />
             <meshStandardMaterial
               ref={setRef('hornSmall')}
-              color={THEME.rhinoHorn}
-              emissive="#ffaa00"
-              emissiveIntensity={0}
+              color={skin.horn}
+              emissive={skin.hornEmissive}
+              emissiveIntensity={skin.hornEmissiveBase * 0.8}
               roughness={0.35}
               flatShading
               toneMapped={false}
@@ -540,26 +600,26 @@ export function RhinoModel({
         <group ref={setRef('tail')} position={[0, 1.54, 1.18]}>
           <mesh position={[0, -0.24, 0.16]} rotation={[0.55, 0, 0]} castShadow>
             <cylinderGeometry args={[0.05, 0.04, 0.58, 5]} />
-            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+            <meshStandardMaterial color={skin.dark} flatShading />
           </mesh>
           <mesh position={[0, -0.48, 0.34]} rotation={[0.55, 0, 0]}>
             <coneGeometry args={[0.11, 0.24, 5]} />
-            <meshStandardMaterial color="#2c2f33" flatShading />
+            <meshStandardMaterial color="#18191b" flatShading />
           </mesh>
         </group>
 
         {/* Four chunky pillar legs pivoted at y = 0.78; hooves rest strictly at y = 0 */}
         <group ref={setRef('legFL')} position={[-0.48, 0.78, -0.64]}>
-          <RhinoLeg />
+          <RhinoLeg skin={skin} />
         </group>
         <group ref={setRef('legFR')} position={[0.48, 0.78, -0.64]}>
-          <RhinoLeg />
+          <RhinoLeg skin={skin} />
         </group>
         <group ref={setRef('legBL')} position={[-0.48, 0.78, 0.68]}>
-          <RhinoLeg />
+          <RhinoLeg skin={skin} />
         </group>
         <group ref={setRef('legBR')} position={[0.48, 0.78, 0.68]}>
-          <RhinoLeg />
+          <RhinoLeg skin={skin} />
         </group>
       </group>
 
@@ -588,15 +648,17 @@ export function RhinoModel({
   );
 }
 
-function RhinoLeg() {
+function RhinoLeg({skin}: {skin: RhinoSkinDef}) {
+  const isSpider = skin.id === 'spider';
   return (
     <group>
       {/* Upper leg pillar: height 0.66 centered at -0.33 => spans -0.66..0 */}
       <mesh position={[0, -0.33, 0]} castShadow>
         <boxGeometry args={[0.38, 0.66, 0.42]} />
         <meshStandardMaterial
-          color={THEME.rhinoBody}
-          roughness={0.85}
+          color={isSpider ? skin.dark : skin.body}
+          metalness={skin.metalness}
+          roughness={skin.roughness}
           flatShading
         />
       </mesh>
@@ -604,23 +666,23 @@ function RhinoLeg() {
       <mesh position={[0, -0.7, -0.02]} castShadow>
         <boxGeometry args={[0.42, 0.16, 0.48]} />
         <meshStandardMaterial
-          color={THEME.rhinoDark}
-          roughness={0.9}
+          color={isSpider ? skin.body : skin.dark}
+          roughness={0.85}
           flatShading
         />
       </mesh>
-      {/* Three stylized ivory toe nails facing -Z */}
+      {/* Three stylized toe nails facing -Z */}
       <mesh position={[-0.12, -0.74, -0.26]}>
         <boxGeometry args={[0.08, 0.08, 0.06]} />
-        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+        <meshStandardMaterial color={skin.horn} flatShading />
       </mesh>
       <mesh position={[0, -0.74, -0.27]}>
         <boxGeometry args={[0.09, 0.08, 0.06]} />
-        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+        <meshStandardMaterial color={skin.horn} flatShading />
       </mesh>
       <mesh position={[0.12, -0.74, -0.26]}>
         <boxGeometry args={[0.08, 0.08, 0.06]} />
-        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+        <meshStandardMaterial color={skin.horn} flatShading />
       </mesh>
     </group>
   );

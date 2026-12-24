@@ -1,11 +1,15 @@
 // tslint:disable
 /* eslint-disable */
 import {
+  Check,
   Download,
+  Heart,
   Info,
+  Lock,
   Magnet,
   Play,
   RotateCw,
+  ShoppingBag,
   Sparkles,
   Trophy,
   Vibrate,
@@ -28,6 +32,20 @@ import {
 import type {FloatingPopup, RunnerHudSnapshot} from './types';
 import BackgroundMusic from './utils/BackgroundMusic';
 import {haptics} from './utils/haptics';
+import {
+  getEffectiveFruitFuryGain,
+  getEffectiveMagnetDuration,
+  getEffectiveStampedeDuration,
+  getSkinById,
+  loadProgress,
+  REVIVE_COST,
+  RHINO_SKINS,
+  saveProgress,
+  UPGRADE_DEFS,
+  type PlayerProgress,
+  type RhinoSkinId,
+  type UpgradeKey,
+} from './utils/shop';
 import {
   checkForAppUpdate,
   getInstalledVersion,
@@ -71,6 +89,8 @@ const INITIAL_HUD: RunnerHudSnapshot = {
   toastTone: 'gold',
   toastSeq: 0,
   smashedCount: 0,
+  runFruits: 0,
+  revivedUsed: false,
 };
 
 function HeartIcon({filled}: {filled: boolean}) {
@@ -126,6 +146,10 @@ export default function App() {
   const [gameKey, setGameKey] = useState(0);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
+  const [isShopOpen, setIsShopOpen] = useState(false);
+  const [shopTab, setShopTab] = useState<'skins' | 'upgrades'>('skins');
+  const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
+  const [reviveTrigger, setReviveTrigger] = useState(0);
   const [sfxMuted, setSfxMuted] = useState(false);
   const [musicMuted, setMusicMuted] = useState(false);
   const [assistOn, setAssistOn] = useState(false);
@@ -268,6 +292,7 @@ export default function App() {
       runWonRef.current = false;
       setIsGameMenuOpen(false);
       setIsHowToPlayOpen(false);
+      setIsShopOpen(false);
       setVisibleToast(null);
       setPopups([]);
       setHud({
@@ -308,11 +333,84 @@ export default function App() {
   const handleQuitToMenu = useCallback(() => {
     setIsGameMenuOpen(false);
     setIsHowToPlayOpen(false);
+    setIsShopOpen(false);
     setVisibleToast(null);
     setPopups([]);
     gameAudio.playCrispClick();
     setGameState((prev) => ({...prev, status: 'START'}));
   }, []);
+
+  const handleEarnFruits = useCallback((amount: number) => {
+    if (amount <= 0) return;
+    setProgress((prev) => {
+      const next: PlayerProgress = {...prev, fruits: prev.fruits + amount};
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectOrBuySkin = useCallback((skinId: RhinoSkinId) => {
+    const def = getSkinById(skinId);
+    setProgress((prev) => {
+      const owned = prev.ownedSkins.includes(skinId);
+      if (owned) {
+        gameAudio.playConfirmSelect();
+        haptics.tap();
+        const next: PlayerProgress = {...prev, equippedSkin: skinId};
+        saveProgress(next);
+        return next;
+      }
+      if (prev.fruits < def.price) {
+        gameAudio.playCrispClick();
+        return prev;
+      }
+      gameAudio.playPowerupChime();
+      haptics.pickup();
+      const next: PlayerProgress = {
+        ...prev,
+        fruits: prev.fruits - def.price,
+        ownedSkins: [...prev.ownedSkins, skinId],
+        equippedSkin: skinId,
+      };
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleBuyUpgrade = useCallback((key: UpgradeKey) => {
+    const def = UPGRADE_DEFS.find((u) => u.key === key);
+    if (!def) return;
+    setProgress((prev) => {
+      const curLvl = prev.upgrades[key];
+      if (curLvl >= def.costs.length) return prev;
+      const cost = def.costs[curLvl];
+      if (prev.fruits < cost) {
+        gameAudio.playCrispClick();
+        return prev;
+      }
+      gameAudio.playPowerupChime();
+      haptics.pickup();
+      const next: PlayerProgress = {
+        ...prev,
+        fruits: prev.fruits - cost,
+        upgrades: {...prev.upgrades, [key]: curLvl + 1},
+      };
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleRevive = useCallback(() => {
+    if (hud.revivedUsed || progress.fruits < REVIVE_COST) return;
+    setProgress((prev) => {
+      if (prev.fruits < REVIVE_COST) return prev;
+      const next: PlayerProgress = {...prev, fruits: prev.fruits - REVIVE_COST};
+      saveProgress(next);
+      return next;
+    });
+    setGameState((prev) => ({...prev, status: 'PLAYING'}));
+    setReviveTrigger((c) => c + 1);
+  }, [hud.revivedUsed, progress.fruits]);
 
   const handleTogglePause = useCallback(() => {
     gameAudio.playCrispClick();
@@ -393,7 +491,11 @@ export default function App() {
   // Native Android Back button integration (dispatched by MainActivity.java)
   useEffect(() => {
     const onAndroidBack = (ev: Event) => {
-      if (isHowToPlayOpen) {
+      if (isShopOpen) {
+        ev.preventDefault();
+        setIsShopOpen(false);
+        gameAudio.playCrispClick();
+      } else if (isHowToPlayOpen) {
         ev.preventDefault();
         setIsHowToPlayOpen(false);
         gameAudio.playCrispClick();
@@ -412,7 +514,7 @@ export default function App() {
     };
     window.addEventListener('android-back', onAndroidBack);
     return () => window.removeEventListener('android-back', onAndroidBack);
-  }, [isHowToPlayOpen, isGameMenuOpen, handleQuitToMenu]);
+  }, [isShopOpen, isHowToPlayOpen, isGameMenuOpen, handleQuitToMenu]);
 
   // --- PLAYGROUND SDK SCORE & LIFECYCLE REPORTING ---
   usePlaygroundGameLifecycle(gameState, sdk);
@@ -430,8 +532,21 @@ export default function App() {
   }, [initGame]);
 
   const isMusicPlaying =
-    gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen;
+    gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen && !isShopOpen;
   const furyFull = hud.fury >= 100 && !hud.stampedeActive;
+  const activeSkin = getSkinById(progress.equippedSkin);
+  const stampedeDuration = getEffectiveStampedeDuration(progress);
+  const magnetDuration = getEffectiveMagnetDuration(progress);
+  const fruitFuryGain = getEffectiveFruitFuryGain(progress);
+  const canAffordAnything =
+    RHINO_SKINS.some(
+      (s) => !progress.ownedSkins.includes(s.id) && progress.fruits >= s.price,
+    ) ||
+    UPGRADE_DEFS.some(
+      (u) =>
+        progress.upgrades[u.key] < u.costs.length &&
+        progress.fruits >= u.costs[progress.upgrades[u.key]],
+    );
 
   return (
     <div
@@ -478,6 +593,14 @@ export default function App() {
             {/* Distance */}
             <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/40 text-[11px] sm:text-xs font-extrabold whitespace-nowrap">
               <span className="text-amber-200 tabular-nums">{hud.distance}m</span>
+            </div>
+
+            {/* Golden Fruits Bank */}
+            <div
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-yellow-400/50 text-[11px] sm:text-xs font-extrabold whitespace-nowrap"
+              aria-label={`Frutas: ${progress.fruits}`}>
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-yellow-400 shadow-[0_0_6px_rgba(250,204,21,0.9)] shrink-0" />
+              <span className="text-yellow-200 tabular-nums">{progress.fruits}</span>
             </div>
 
             {/* Best Score */}
@@ -559,10 +682,16 @@ export default function App() {
           gameStateRef={gameStateRef}
           externalInputRef={sharedInputRef}
           touchRef={touchRef}
-          isPausedOverlay={isGameMenuOpen || isHowToPlayOpen}
+          isPausedOverlay={isGameMenuOpen || isHowToPlayOpen || isShopOpen}
           assistOnRef={assistOnRef}
           bestScoreRef={bestScoreRef}
           graphicsQuality={graphicsQuality}
+          activeSkin={activeSkin}
+          stampedeDuration={stampedeDuration}
+          magnetDuration={magnetDuration}
+          fruitFuryGain={fruitFuryGain}
+          reviveTrigger={reviveTrigger}
+          onEarnFruits={handleEarnFruits}
           onHudUpdate={setHud}
           onSpawnPopup={handleSpawnPopup}
           onTogglePause={handleTogglePause}
@@ -706,7 +835,7 @@ export default function App() {
         )}
 
       {/* START Screen Title Overlay */}
-      {gameState.status === 'START' && !autoStartPending && !isHowToPlayOpen && (
+      {gameState.status === 'START' && !autoStartPending && !isHowToPlayOpen && !isShopOpen && (
         <MenuOverlay
           tone="neutral"
           zIndex={40}
@@ -718,9 +847,14 @@ export default function App() {
                 style={{fontFamily: THEME.fontDisplay}}>
                 {getConfig('title')}
               </h1>
-              <p className="text-xs sm:text-sm text-amber-100/90 text-center line-clamp-2 [@media(max-height:450px)]:hidden">
-                Arrasa campamentos, salta peligros oscuros y desata tu furia dorada.
-              </p>
+              <div className="flex items-center gap-2 text-xs font-extrabold">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-yellow-400/60 text-yellow-200 tabular-nums">
+                  🍊 {progress.fruits} frutas
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
+                  {activeSkin.name}
+                </span>
+              </div>
             </div>
 
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
@@ -734,16 +868,31 @@ export default function App() {
                 <Play size={20} fill="#2e180c" />
                 JUGAR
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsHowToPlayOpen(true);
-                }}
-                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm sm:text-base [@media(max-height:450px)]:text-sm font-extrabold flex items-center justify-center gap-2 border border-amber-500/60 cursor-pointer">
-                <Info size={18} />
-                Cómo jugar
-              </button>
+              <div className="w-full grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsShopOpen(true);
+                  }}
+                  className="relative w-full min-h-[46px] px-3 py-2 rounded-xl bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-600 hover:to-orange-600 text-amber-50 text-sm font-black flex items-center justify-center gap-1.5 border border-amber-300/70 cursor-pointer">
+                  <ShoppingBag size={17} />
+                  Tienda
+                  {canAffordAnything && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#331a0d] animate-pulse" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsHowToPlayOpen(true);
+                  }}
+                  className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm font-extrabold flex items-center justify-center gap-1.5 border border-amber-500/60 cursor-pointer">
+                  <Info size={17} />
+                  Cómo jugar
+                </button>
+              </div>
             </div>
 
             {/* Compact Color Legend & Dual-Input Hint (hidden on ultra-short landscape) */}
@@ -1000,8 +1149,182 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* Game Over Screen with Instant Restart */}
-      {gameState.status === 'GAME_OVER' && (
+      {/* SHOP Modal (Skins 3D + Permanent Upgrades) */}
+      {isShopOpen && (
+        <MenuOverlay tone="neutral" zIndex={60} backdropClassName="bg-black/85">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#2b150a] border-2 border-amber-400 rounded-2xl p-4 gap-3 shadow-2xl">
+            <div className="w-full flex items-center justify-between gap-2">
+              <h2
+                className="text-2xl font-bold text-amber-300 flex items-center gap-2"
+                style={{fontFamily: THEME.fontDisplay}}>
+                <ShoppingBag size={22} />
+                TIENDA
+              </h2>
+              <div className="px-3 py-1 rounded-full bg-[#4a2512] border border-yellow-400/70 text-yellow-200 text-sm font-black tabular-nums">
+                🍊 {progress.fruits}
+              </div>
+            </div>
+
+            {/* Shop Tabs */}
+            <div className="w-full grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setShopTab('skins');
+                }}
+                className={`py-2 rounded-xl text-xs sm:text-sm font-black border cursor-pointer ${
+                  shopTab === 'skins'
+                    ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                    : 'bg-[#432211] text-amber-200 border-amber-600/50'
+                }`}>
+                Skins 3D ({progress.ownedSkins.length}/{RHINO_SKINS.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setShopTab('upgrades');
+                }}
+                className={`py-2 rounded-xl text-xs sm:text-sm font-black border cursor-pointer ${
+                  shopTab === 'upgrades'
+                    ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                    : 'bg-[#432211] text-amber-200 border-amber-600/50'
+                }`}>
+                Mejoras
+              </button>
+            </div>
+
+            {shopTab === 'skins' ? (
+              <div className="w-full grid grid-cols-2 gap-2">
+                {RHINO_SKINS.map((skin) => {
+                  const owned = progress.ownedSkins.includes(skin.id);
+                  const equipped = progress.equippedSkin === skin.id;
+                  const affordable = progress.fruits >= skin.price;
+                  return (
+                    <button
+                      key={skin.id}
+                      type="button"
+                      onClick={() => handleSelectOrBuySkin(skin.id)}
+                      className={`rounded-xl p-2.5 border text-left flex flex-col gap-1.5 transition-transform active:scale-[0.98] cursor-pointer ${
+                        equipped
+                          ? 'bg-[#4f2a15] border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.35)]'
+                          : 'bg-[#3c1e0f] border-amber-600/50 hover:border-amber-400'
+                      }`}>
+                      <div
+                        className="w-full h-11 rounded-lg border border-white/20 flex items-center justify-between px-2.5"
+                        style={{background: skin.previewBg}}>
+                        <span className="text-[11px] font-black text-white drop-shadow">
+                          {skin.id === 'spider' ? '🕷️' : '🦏'}
+                        </span>
+                        {equipped ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/50 text-yellow-200 text-[10px] font-black flex items-center gap-0.5">
+                            <Check size={11} /> EN USO
+                          </span>
+                        ) : owned ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/45 text-emerald-200 text-[10px] font-black">
+                            {skin.price === 0 ? 'GRATIS' : 'TUYA'}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-black/55 text-amber-100 text-[10px] font-black flex items-center gap-0.5">
+                            <Lock size={10} /> 🍊 {skin.price}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-amber-100 leading-tight">
+                          {skin.name}
+                        </div>
+                        <div className="text-[10px] text-amber-200/75 leading-snug">
+                          {skin.subtitle}
+                        </div>
+                      </div>
+                      {!equipped && (
+                        <div
+                          className={`mt-auto w-full text-center py-1 rounded-lg text-[11px] font-black ${
+                            owned
+                              ? 'bg-amber-400 text-[#2e180c]'
+                              : affordable
+                                ? 'bg-emerald-400 text-slate-950'
+                                : 'bg-zinc-800/80 text-zinc-400'
+                          }`}>
+                          {owned ? 'Equipar' : `Comprar (🍊 ${skin.price})`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="w-full space-y-2">
+                {UPGRADE_DEFS.map((u) => {
+                  const lvl = progress.upgrades[u.key];
+                  const isMax = lvl >= u.costs.length;
+                  const nextCost = isMax ? 0 : u.costs[lvl];
+                  const affordable = !isMax && progress.fruits >= nextCost;
+                  return (
+                    <div
+                      key={u.key}
+                      className="w-full rounded-xl bg-[#3c1e0f] border border-amber-500/50 p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-black text-amber-200">
+                            {u.name}
+                          </span>
+                          <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-[#2b150a] text-yellow-300">
+                            {u.formatValue(lvl)}
+                            {!isMax ? ` → ${u.formatValue(lvl + 1)}` : ' MÁX'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-amber-100/80">
+                          {u.description}
+                        </div>
+                        <div className="flex items-center gap-1 mt-1.5">
+                          {Array.from({length: 5}).map((_, i) => (
+                            <span
+                              key={i}
+                              className={`h-1.5 w-6 rounded-full ${
+                                i <= lvl ? 'bg-amber-400' : 'bg-[#221007]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isMax || !affordable}
+                        onClick={() => handleBuyUpgrade(u.key)}
+                        className={`shrink-0 px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
+                          isMax
+                            ? 'bg-amber-900/50 text-amber-300/70'
+                            : affordable
+                              ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                              : 'bg-zinc-800/80 text-zinc-400'
+                        }`}>
+                        {isMax ? 'MÁX' : `🍊 ${nextCost}`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                gameAudio.playCrispClick();
+                setIsShopOpen(false);
+              }}
+              className="w-full min-h-[46px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base font-black border-2 border-yellow-100 cursor-pointer"
+              style={{fontFamily: THEME.fontDisplay}}>
+              Listo
+            </button>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* Game Over Screen with Revive + Instant Restart */}
+      {gameState.status === 'GAME_OVER' && !isShopOpen && (
         <MenuOverlay tone="danger" zIndex={50} backdropClassName="bg-black/75">
           <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331610] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h2
@@ -1041,13 +1364,32 @@ export default function App() {
               </div>
               <div className="rounded-xl bg-[#4a2216] border border-amber-500/30 p-1.5 [@media(max-height:450px)]:hidden">
                 <div className="text-[10px] font-bold text-amber-200/80 uppercase">
-                  Destrozados
+                  Frutas (+{hud.runFruits})
                 </div>
-                <div className="text-lg font-extrabold text-orange-300 tabular-nums">
-                  {hud.smashedCount}
+                <div className="text-lg font-extrabold text-yellow-300 tabular-nums">
+                  🍊 {progress.fruits}
                 </div>
               </div>
             </div>
+
+            {/* One-time Revive with Golden Fruits */}
+            {!hud.revivedUsed && (
+              <button
+                type="button"
+                disabled={progress.fruits < REVIVE_COST}
+                onClick={handleRevive}
+                className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2 border-2 shadow-lg cursor-pointer ${
+                  progress.fruits >= REVIVE_COST
+                    ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-emerald-100 animate-pulse'
+                    : 'bg-zinc-800/80 text-zinc-400 border-zinc-600/60 cursor-not-allowed'
+                }`}
+                style={{fontFamily: THEME.fontDisplay}}>
+                <Heart size={18} fill={progress.fruits >= REVIVE_COST ? '#dc2626' : 'none'} />
+                {progress.fruits >= REVIVE_COST
+                  ? `REVIVIR CON 2 ♥ (🍊 ${REVIVE_COST})`
+                  : `Revivir: necesitas 🍊 ${REVIVE_COST} (tienes ${progress.fruits})`}
+              </button>
+            )}
 
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               <button
@@ -1060,13 +1402,25 @@ export default function App() {
                 <RotateCw size={18} />
                 JUGAR DE NUEVO
               </button>
-              <button
-                type="button"
-                onClick={handleQuitToMenu}
-                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm sm:text-base [@media(max-height:450px)]:text-sm font-extrabold flex items-center justify-center gap-2 border border-amber-500/60 cursor-pointer">
-                <Home size={17} />
-                Menú Principal
-              </button>
+              <div className="w-full grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsShopOpen(true);
+                  }}
+                  className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-600 hover:to-orange-600 text-amber-50 text-sm font-black flex items-center justify-center gap-1.5 border border-amber-300/70 cursor-pointer">
+                  <ShoppingBag size={16} />
+                  Tienda
+                </button>
+                <button
+                  type="button"
+                  onClick={handleQuitToMenu}
+                  className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm font-extrabold flex items-center justify-center gap-1.5 border border-amber-500/60 cursor-pointer">
+                  <Home size={16} />
+                  Menú
+                </button>
+              </div>
             </div>
           </div>
         </MenuOverlay>

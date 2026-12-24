@@ -35,6 +35,7 @@ import type {
 } from './types';
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
 import {haptics} from './utils/haptics';
+import type {RhinoSkinDef} from './utils/shop';
 
 declare interface PlaygroundWindow extends Window {
   __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
@@ -199,6 +200,12 @@ interface SceneProps {
   isPausedOverlay: boolean;
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
+  activeSkin: RhinoSkinDef;
+  stampedeDuration: number;
+  magnetDuration: number;
+  fruitFuryGain: number;
+  reviveTrigger: number;
+  onEarnFruits: (amount: number) => void;
   onHudUpdate: (snap: RunnerHudSnapshot) => void;
   onSpawnPopup: (popup: FloatingPopup) => void;
   onTogglePause: () => void;
@@ -420,6 +427,12 @@ function Scene({
   isPausedOverlay,
   assistOnRef,
   bestScoreRef,
+  activeSkin,
+  stampedeDuration,
+  magnetDuration,
+  fruitFuryGain,
+  reviveTrigger,
+  onEarnFruits,
   onHudUpdate,
   onSpawnPopup,
   onTogglePause,
@@ -627,6 +640,8 @@ function Scene({
     shakeAmp: 0,
     hitStop: 0,
     smashedCount: 0,
+    runFruits: 0,
+    revivedUsed: false,
     countdown: 1.5,
     wasJumpPressed: false,
     wasStampedePressed: false,
@@ -762,7 +777,7 @@ function Scene({
         fury: Math.max(0, Math.min(100, Math.round(s.fury))),
         stampedeActive: s.stampedeActive,
         stampedeTimerNorm: s.stampedeActive
-          ? Math.max(0, Math.min(1, s.stampedeTimer / getConfig('stampedeDuration')))
+          ? Math.max(0, Math.min(1, s.stampedeTimer / Math.max(1, stampedeDuration)))
           : 0,
         magnetRemaining: Math.ceil(s.magnetTimer),
         surgeActive: s.surgeTimer > 0,
@@ -772,9 +787,11 @@ function Scene({
         toastTone: s.toastTone,
         toastSeq: s.toastSeq,
         smashedCount: s.smashedCount,
+        runFruits: s.runFruits,
+        revivedUsed: s.revivedUsed,
       });
     },
-    [bestScoreRef, onHudUpdate],
+    [bestScoreRef, onHudUpdate, stampedeDuration],
   );
 
   const makeObs = useCallback(
@@ -1081,7 +1098,7 @@ function Scene({
         if (g) g.position.set(obs.x, obs.y, obs.z);
       }
       s.stridePhase += dt * 7.5;
-      updateRhinoVisuals(rhinoAnimRefs.current, shadowRef.current, s, tClock, 0, false);
+      updateRhinoVisuals(rhinoAnimRefs.current, shadowRef.current, s, tClock, 0, false, activeSkin);
 
       const aspect = size.width / Math.max(1, size.height);
       const baseFov = getConfig('fov');
@@ -1181,7 +1198,7 @@ function Scene({
     // Activate Stampede Mode at 100% Fury!
     if (activeRun && stampedePressed && s.fury >= 100 && !s.stampedeActive) {
       s.stampedeActive = true;
-      s.stampedeTimer = getConfig('stampedeDuration');
+      s.stampedeTimer = stampedeDuration;
       s.fury = 100;
       s.shakeTime = 0.35;
       s.shakeAmp = 0.44;
@@ -1200,7 +1217,7 @@ function Scene({
 
     if (s.stampedeActive && activeRun) {
       s.stampedeTimer -= dt;
-      s.fury = Math.max(0, (s.stampedeTimer / getConfig('stampedeDuration')) * 100);
+      s.fury = Math.max(0, (s.stampedeTimer / Math.max(1, stampedeDuration)) * 100);
       if (s.stampedeTimer <= 0) {
         s.stampedeActive = false;
         s.stampedeTimer = 0;
@@ -1365,13 +1382,15 @@ function Scene({
             listChanged = true;
             const bonus = 150 * s.combo;
             s.scoreFloat += bonus;
-            s.fury = Math.min(100, s.fury + getConfig('fruitFuryGain'));
+            s.runFruits += 1;
+            onEarnFruits(1);
+            s.fury = Math.min(100, s.fury + fruitFuryGain);
             s.comboTimer = getConfig('comboWindow');
             spawnDust(obs.x, 1.2, obs.z, 12, '#ffdf6b', 1.3, 1.1);
             spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
             gameAudio.playCoinPickup();
             haptics.pickup();
-            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', '+20% FURIA');
+            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', `+${fruitFuryGain}% FURIA`);
           }
         } else if (obs.kind === 'heartPickup') {
           const hitX = dx < obs.halfW * 1.38 * assistBonus + 0.92;
@@ -1401,13 +1420,13 @@ function Scene({
           if (hitX && hitZ && hitY) {
             obs.smashed = true;
             listChanged = true;
-            s.magnetTimer = 8.0;
+            s.magnetTimer = magnetDuration;
             spawnDust(obs.x, 1.2, obs.z, 16, '#67e8f9', 1.45, 1.2);
             spawnDebris(obs.x, 1.1, obs.z, 'magnetPickup', 10, 0.85);
             gameAudio.playPowerupChime();
             haptics.pickup();
-            pushToast('¡IMÁN DE FRUTAS! 8s', 'info');
-            emitWorldPopup(obs.x, 2.2, obs.z, '¡IMÁN!', 'surge', '8 SEGUNDOS');
+            pushToast(`¡IMÁN DE FRUTAS! ${Math.round(magnetDuration)}s`, 'info');
+            emitWorldPopup(obs.x, 2.2, obs.z, '¡IMÁN!', 'surge', `${Math.round(magnetDuration)} SEGUNDOS`);
           }
         } else if (obs.kind === 'ramp') {
           const hitX = dx < obs.halfW + 0.72;
@@ -1499,12 +1518,14 @@ function Scene({
               sub,
             );
 
-            // Clearing the exit Camp Gate triggers a thrilling post-gauntlet Speed Boost!
+            // Clearing the exit Camp Gate triggers a thrilling post-gauntlet Speed Boost + 5 bonus fruits!
             if (obs.gauntletEnd) {
               s.surgeTimer = getConfig('gauntletBoostDuration');
               s.scoreFloat += 500;
-              pushToast('¡CAMPAMENTO ARRASADO! TURBO', 'gold');
-              emitWorldPopup(obs.x, 2.9, obs.z, '¡TURBO!', 'surge', '+500');
+              s.runFruits += 5;
+              onEarnFruits(5);
+              pushToast('¡CAMPAMENTO ARRASADO! +5 FRUTAS', 'gold');
+              emitWorldPopup(obs.x, 2.9, obs.z, '¡TURBO! +5 🍊', 'surge', '+500');
               gameAudio.playPowerupChime();
             }
           }
@@ -1649,6 +1670,7 @@ function Scene({
       tClock,
       s.steerSmoothed,
       activeRun,
+      activeSkin,
     );
 
     // Expanding dust shockwave ring on jump landing
@@ -1858,6 +1880,40 @@ function Scene({
     }
   }
 
+  // Seamless in-place Revive when user spends fruits on Game Over
+  const lastReviveRef = useRef(reviveTrigger);
+  useEffect(() => {
+    if (reviveTrigger === lastReviveRef.current) return;
+    lastReviveRef.current = reviveTrigger;
+    const s = simRef.current;
+    if (!s.ended) return;
+    s.ended = false;
+    s.revivedUsed = true;
+    s.hearts = Math.min(s.maxHearts, 2);
+    s.invulnTimer = 2.8;
+    s.rhinoY = 0;
+    s.rhinoVy = 0;
+    s.grounded = true;
+    s.countdown = 0.6;
+    // Clear nearby hazards so player never dies immediately on revive
+    let cleared = false;
+    for (const obs of obstaclesDataRef.current) {
+      if (!obs.smashed && isHazard(obs.kind) && obs.z > -18 && obs.z < 6) {
+        obs.smashed = true;
+        cleared = true;
+      }
+    }
+    if (cleared) {
+      obstaclesDataRef.current = obstaclesDataRef.current.filter((o) => !o.smashed);
+      setObstaclesState([...obstaclesDataRef.current]);
+    }
+    spawnDust(s.rhinoX, 0.3, 0, 22, '#ffcf3d', 1.8, 1.35);
+    gameAudio.playPowerupChime();
+    haptics.stampede();
+    pushToast('¡REVIVIDO! +2 CORAZONES', 'gold');
+    pushHud('¡YA!');
+  }, [reviveTrigger, pushHud, spawnDust]);
+
   return (
     <group>
       {/* Dynamically interpolated lighting rig (day -> sunset -> twilight -> loop) */}
@@ -2058,7 +2114,7 @@ function Scene({
       </mesh>
 
       {/* Player low-poly Rhinoceros hero */}
-      <RhinoModel animRefs={rhinoAnimRefs} />
+      <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} />
 
       {/* Instanced flying debris chunks */}
       <instancedMesh
@@ -2117,6 +2173,7 @@ function updateRhinoVisuals(
   tClock: number,
   steerSmoothed: number,
   activeRun: boolean,
+  skin: RhinoSkinDef,
 ) {
   if (r.root) {
     r.root.position.set(s.rhinoX, s.rhinoY, 0);
@@ -2156,20 +2213,30 @@ function updateRhinoVisuals(
   if (r.tail) r.tail.rotation.z = Math.sin(tClock * 12) * 0.28;
 
   if (r.hornMain) {
-    r.hornMain.emissiveIntensity = s.stampedeActive ? 2.2 : s.surgeTimer > 0 ? 0.8 : 0;
-    r.hornMain.color.set(s.stampedeActive ? '#ffe97d' : THEME.rhinoHorn);
+    r.hornMain.emissiveIntensity = s.stampedeActive
+      ? 2.2
+      : s.surgeTimer > 0
+        ? Math.max(0.8, skin.hornEmissiveBase)
+        : skin.hornEmissiveBase;
+    r.hornMain.color.set(s.stampedeActive ? '#ffe97d' : skin.horn);
+    r.hornMain.emissive.set(s.stampedeActive ? '#ffaa00' : skin.hornEmissive);
   }
   if (r.hornSmall) {
-    r.hornSmall.emissiveIntensity = s.stampedeActive ? 1.8 : s.surgeTimer > 0 ? 0.6 : 0;
-    r.hornSmall.color.set(s.stampedeActive ? '#ffe97d' : THEME.rhinoHorn);
+    r.hornSmall.emissiveIntensity = s.stampedeActive
+      ? 1.8
+      : s.surgeTimer > 0
+        ? Math.max(0.6, skin.hornEmissiveBase * 0.8)
+        : skin.hornEmissiveBase * 0.8;
+    r.hornSmall.color.set(s.stampedeActive ? '#ffe97d' : skin.horn);
+    r.hornSmall.emissive.set(s.stampedeActive ? '#ffaa00' : skin.hornEmissive);
   }
   if (r.bodyMat) {
-    r.bodyMat.color.set(s.stampedeActive ? '#f5b832' : THEME.rhinoBody);
-    r.bodyMat.emissive.set(s.stampedeActive ? '#b56e00' : '#000000');
-    r.bodyMat.emissiveIntensity = s.stampedeActive ? 0.45 : 0;
+    r.bodyMat.color.set(s.stampedeActive ? '#f5b832' : skin.body);
+    r.bodyMat.emissive.set(s.stampedeActive ? '#b56e00' : skin.bodyEmissive);
+    r.bodyMat.emissiveIntensity = s.stampedeActive ? 0.45 : skin.bodyEmissiveBase;
   }
   if (r.darkMat) {
-    r.darkMat.color.set(s.stampedeActive ? '#ff9f1c' : THEME.rhinoDark);
+    r.darkMat.color.set(s.stampedeActive ? '#ff9f1c' : skin.dark);
   }
   if (r.aura) {
     r.aura.visible = s.stampedeActive;
@@ -2284,6 +2351,12 @@ export function Game({
   assistOnRef,
   bestScoreRef,
   graphicsQuality,
+  activeSkin,
+  stampedeDuration,
+  magnetDuration,
+  fruitFuryGain,
+  reviveTrigger,
+  onEarnFruits,
   onHudUpdate,
   onSpawnPopup,
   onTogglePause,
@@ -2298,6 +2371,12 @@ export function Game({
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
   graphicsQuality: 'high' | 'low';
+  activeSkin: RhinoSkinDef;
+  stampedeDuration: number;
+  magnetDuration: number;
+  fruitFuryGain: number;
+  reviveTrigger: number;
+  onEarnFruits: (amount: number) => void;
   onHudUpdate: (snap: RunnerHudSnapshot) => void;
   onSpawnPopup: (popup: FloatingPopup) => void;
   onTogglePause: () => void;
@@ -2389,6 +2468,12 @@ export function Game({
                   isPausedOverlay={isPausedOverlay}
                   assistOnRef={assistOnRef}
                   bestScoreRef={bestScoreRef}
+                  activeSkin={activeSkin}
+                  stampedeDuration={stampedeDuration}
+                  magnetDuration={magnetDuration}
+                  fruitFuryGain={fruitFuryGain}
+                  reviveTrigger={reviveTrigger}
+                  onEarnFruits={onEarnFruits}
                   onHudUpdate={onHudUpdate}
                   onSpawnPopup={onSpawnPopup}
                   onTogglePause={onTogglePause}
