@@ -1,12 +1,14 @@
 /** In-app GitHub Releases OTA web auto-updater & Android APK fallback installer. */
 
-const GITHUB_RELEASES_API =
-  'https://api.github.com/repos/richardrg93/Estampida-Rino/releases/latest';
+const REPO_SLUG = 'richardrg93/Estampida-Rino';
+const JSDELIVR_VERSIONS_API = `https://data.jsdelivr.com/v1/packages/gh/${REPO_SLUG}`;
+const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
 
 interface NativeRhinoUpdater {
   getVersionCode(): number;
   getVersionName(): string;
   supportsWebOta?(): boolean;
+  resolveLatestTag?(): string;
   applyWebUpdate?(zipUrl: string, targetVersionCode: number, targetVersionName: string): void;
   downloadAndInstall(apkUrl: string): void;
 }
@@ -72,32 +74,22 @@ function parseVersionCodeFromTag(tag: string): number {
   return Number.isFinite(last) ? last : 0;
 }
 
-export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
-  const installed = getInstalledVersion();
-  const resp = await fetch(GITHUB_RELEASES_API, {
-    headers: {Accept: 'application/vnd.github+json'},
-    cache: 'no-store',
-  });
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status}`);
-  }
-  const data = (await resp.json()) as {
-    tag_name?: string;
-    html_url?: string;
-    assets?: Array<{name?: string; browser_download_url?: string}>;
-  };
-  const tag = String(data.tag_name || '').trim();
-  const latestCode = parseVersionCodeFromTag(tag);
-  const latestVersion = tag.replace(/^v/i, '') || installed.name;
-  const assets = data.assets || [];
-  const webAsset = assets.find(
-    (a) => String(a.name || '').toLowerCase() === 'web-bundle.zip',
-  );
-  const apkAsset = assets.find((a) =>
-    String(a.name || '').toLowerCase().endsWith('.apk'),
-  );
-  const webBundleUrl = webAsset?.browser_download_url ?? null;
-  const apkUrl = apkAsset?.browser_download_url ?? null;
+function buildResultFromTag(
+  tag: string,
+  installed: {code: number; name: string; isNative: boolean},
+  overrideWebUrl?: string | null,
+  overrideApkUrl?: string | null,
+  overrideReleaseUrl?: string | null,
+): UpdateCheckResult {
+  const cleanTag = tag.trim().startsWith('v') ? tag.trim() : `v${tag.trim()}`;
+  const latestVersion = cleanTag.replace(/^v/i, '') || installed.name;
+  const latestCode = parseVersionCodeFromTag(cleanTag);
+  const webBundleUrl =
+    overrideWebUrl ??
+    `https://github.com/${REPO_SLUG}/releases/download/${cleanTag}/web-bundle.zip`;
+  const apkUrl =
+    overrideApkUrl ??
+    `https://github.com/${REPO_SLUG}/releases/download/${cleanTag}/Estampida-Rino-${cleanTag}.apk`;
   const canAutoOta = Boolean(webBundleUrl && supportsWebOta());
   const hasUpdate = Boolean((webBundleUrl || apkUrl) && latestCode > installed.code);
 
@@ -111,9 +103,71 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     apkUrl,
     canAutoOta,
     releaseUrl:
-      data.html_url ||
-      'https://github.com/richardrg93/Estampida-Rino/releases/latest',
+      overrideReleaseUrl ||
+      `https://github.com/${REPO_SLUG}/releases/tag/${cleanTag}`,
   };
+}
+
+export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
+  const installed = getInstalledVersion();
+  const bridge = getNativeBridge();
+
+  // Tier 1: Native Android direct HTTP 302 redirect on github.com/releases/latest (ZERO rate limits, ZERO cache lag!)
+  if (bridge && typeof bridge.resolveLatestTag === 'function') {
+    try {
+      const nativeTag = String(bridge.resolveLatestTag() || '').trim();
+      if (nativeTag && parseVersionCodeFromTag(nativeTag) > 0) {
+        return buildResultFromTag(nativeTag, installed);
+      }
+    } catch {
+      // Fall through to Tier 2
+    }
+  }
+
+  // Tier 2: Global jsDelivr CDN tags endpoint (UNLIMITED rate limit + full CORS — never hits GitHub's 60/hr CGNAT limit!)
+  try {
+    const resp = await fetch(JSDELIVR_VERSIONS_API, {cache: 'no-store'});
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        versions?: Array<{version?: string}>;
+      };
+      const best = (data.versions || [])
+        .map((v) => String(v.version || '').trim())
+        .filter((v) => parseVersionCodeFromTag(v) > 0)
+        .sort((a, b) => parseVersionCodeFromTag(b) - parseVersionCodeFromTag(a))[0];
+      if (best) {
+        return buildResultFromTag(best, installed);
+      }
+    }
+  } catch {
+    // Fall through to Tier 3
+  }
+
+  // Tier 3: Plain GitHub Releases API fallback (no custom headers to avoid CORS preflight)
+  const resp = await fetch(GITHUB_RELEASES_API, {cache: 'no-store'});
+  if (!resp.ok) {
+    throw new Error(`Servidor ocupado (HTTP ${resp.status})`);
+  }
+  const data = (await resp.json()) as {
+    tag_name?: string;
+    html_url?: string;
+    assets?: Array<{name?: string; browser_download_url?: string}>;
+  };
+  const tag = String(data.tag_name || '').trim();
+  const assets = data.assets || [];
+  const webAsset = assets.find(
+    (a) => String(a.name || '').toLowerCase() === 'web-bundle.zip',
+  );
+  const apkAsset = assets.find((a) =>
+    String(a.name || '').toLowerCase().endsWith('.apk'),
+  );
+  return buildResultFromTag(
+    tag,
+    installed,
+    webAsset?.browser_download_url ?? null,
+    apkAsset?.browser_download_url ?? null,
+    data.html_url ?? null,
+  );
 }
 
 export function startUpdate(info: UpdateCheckResult): void {

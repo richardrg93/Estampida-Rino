@@ -236,6 +236,32 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String resolveLatestTag() {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(
+                    "https://github.com/richardrg93/Estampida-Rino/releases/latest"
+                ).openConnection();
+                conn.setRequestMethod("HEAD");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("User-Agent", "EstampidaRino-Android");
+                int code = conn.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc != null && loc.contains("/tag/")) {
+                        return loc.substring(loc.lastIndexOf("/tag/") + 5).trim();
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            return "";
+        }
+
+        @JavascriptInterface
         public int getVersionCode() {
             if (isActiveOtaBundleValid()) {
                 SharedPreferences ota = getSharedPreferences(OTA_PREFS_NAME, Activity.MODE_PRIVATE);

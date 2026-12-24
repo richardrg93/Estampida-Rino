@@ -1054,9 +1054,16 @@ export default function App() {
               : `Ya tienes la última versión (v${res.currentVersion})`,
           );
         }
-      } catch {
+      } catch (err) {
         if (!silent) {
-          setUpdateNotice('Sin conexión para buscar actualizaciones');
+          const msg = err instanceof Error ? err.message : '';
+          setUpdateNotice(
+            typeof navigator !== 'undefined' && !navigator.onLine
+              ? 'Sin conexión a internet'
+              : msg
+                ? `No se pudo comprobar (${msg}). Reintentá en unos segundos.`
+                : 'No se pudo comprobar ahora. Reintentá en unos segundos.',
+          );
         }
       } finally {
         setUpdateChecking(false);
