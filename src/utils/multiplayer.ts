@@ -1,0 +1,276 @@
+import {createClient, type RealtimeChannel, type SupabaseClient} from '@supabase/supabase-js';
+import type {RhinoSkinId, WorldThemeId} from './shop';
+
+const SUPABASE_URL = 'https://blnrfrgutlgrkuvesjic.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_0i3-1wl_ZGBjGfCmJl89AA_qD9NP_a5';
+
+const PLAYER_ID_KEY = 'rhino_stampede_player_id';
+const NICKNAME_KEY = 'rhino_stampede_nickname';
+
+let _client: SupabaseClient | null = null;
+
+function getSupabase(): SupabaseClient {
+  if (!_client) {
+    _client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: {persistSession: false, autoRefreshToken: false},
+      realtime: {params: {eventsPerSecond: 15}},
+    });
+  }
+  return _client;
+}
+
+export function getPlayerId(): string {
+  try {
+    let id = localStorage.getItem(PLAYER_ID_KEY);
+    if (!id || id.length < 6) {
+      id = `rp_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+      localStorage.setItem(PLAYER_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `rp_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function getPlayerNickname(): string {
+  try {
+    const saved = localStorage.getItem(NICKNAME_KEY);
+    if (saved && saved.trim().length >= 1) return saved.trim().slice(0, 18);
+    const fallback = `Rino-${Math.floor(100 + Math.random() * 900)}`;
+    localStorage.setItem(NICKNAME_KEY, fallback);
+    return fallback;
+  } catch {
+    return 'Rino-100';
+  }
+}
+
+export function setPlayerNickname(raw: string): string {
+  const clean = raw.trim().slice(0, 18) || 'Rino';
+  try {
+    localStorage.setItem(NICKNAME_KEY, clean);
+  } catch {
+    // Ignore storage errors
+  }
+  return clean;
+}
+
+export function generateTrackSeed(): number {
+  return 10000 + Math.floor(Math.random() * 899999);
+}
+
+export function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+// --- ONLINE LEADERBOARD & TRACK CHALLENGES (VERSION 3) ---
+
+export interface LeaderboardEntry {
+  id: number;
+  player_id: string;
+  nickname: string;
+  score: number;
+  distance: number;
+  skin_id: RhinoSkinId;
+  world_id: WorldThemeId;
+  track_seed: number;
+  created_at: string;
+}
+
+export async function fetchOnlineLeaderboard(
+  limit = 25,
+  trackSeed?: number,
+): Promise<LeaderboardEntry[]> {
+  const sb = getSupabase();
+  let q = sb
+    .from('rhino_scores')
+    .select('id, player_id, nickname, score, distance, skin_id, world_id, track_seed, created_at')
+    .order('score', {ascending: false})
+    .limit(limit);
+  if (trackSeed && trackSeed > 0) {
+    q = q.eq('track_seed', trackSeed);
+  }
+  const {data, error} = await q;
+  if (error) throw error;
+  return (data ?? []) as LeaderboardEntry[];
+}
+
+export async function submitOnlineScore(payload: {
+  nickname: string;
+  score: number;
+  distance: number;
+  skinId: RhinoSkinId;
+  worldId: WorldThemeId;
+  trackSeed: number;
+}): Promise<boolean> {
+  if (payload.score <= 0) return false;
+  const sb = getSupabase();
+  const {error} = await sb.from('rhino_scores').insert({
+    player_id: getPlayerId(),
+    nickname: payload.nickname.trim().slice(0, 18) || 'Rino',
+    score: Math.min(5000000, Math.max(0, Math.floor(payload.score))),
+    distance: Math.min(500000, Math.max(0, Math.floor(payload.distance))),
+    skin_id: payload.skinId,
+    world_id: payload.worldId,
+    track_seed: Math.max(1, Math.floor(payload.trackSeed)),
+  });
+  return !error;
+}
+
+// --- LIVE MULTIPLAYER ROOMS VIA SUPABASE REALTIME (VERSION 1) ---
+
+export interface RoomMember {
+  playerId: string;
+  nickname: string;
+  skinId: RhinoSkinId;
+  isHost: boolean;
+}
+
+export interface RivalTelemetry {
+  playerId: string;
+  nickname: string;
+  skinId: RhinoSkinId;
+  x: number;
+  y: number;
+  distance: number;
+  score: number;
+  hearts: number;
+  stampede: boolean;
+  ended: boolean;
+  updatedAt: number;
+}
+
+export interface RaceStartPayload {
+  seed: number;
+  worldId: WorldThemeId;
+  startedAt: number;
+}
+
+export interface LiveRaceCallbacks {
+  onStatusChange: (status: 'connecting' | 'connected' | 'error', msg?: string) => void;
+  onMembersChange: (members: RoomMember[]) => void;
+  onRaceStart: (payload: RaceStartPayload) => void;
+  onRivalUpdate: (telemetry: RivalTelemetry) => void;
+}
+
+export class LiveRaceRoom {
+  readonly code: string;
+  readonly isHost: boolean;
+  readonly myPlayerId: string;
+  private channel: RealtimeChannel | null = null;
+  private lastSendMs = 0;
+
+  constructor(code: string, isHost: boolean) {
+    this.code = code.trim().toUpperCase().slice(0, 6);
+    this.isHost = isHost;
+    this.myPlayerId = getPlayerId();
+  }
+
+  connect(
+    myNickname: string,
+    mySkinId: RhinoSkinId,
+    cb: LiveRaceCallbacks,
+  ): void {
+    const sb = getSupabase();
+    cb.onStatusChange('connecting');
+
+    const ch = sb.channel(`rhino-race-${this.code}`, {
+      config: {
+        presence: {key: this.myPlayerId},
+        broadcast: {self: false},
+      },
+    });
+    this.channel = ch;
+
+    const emitMembers = () => {
+      const state = ch.presenceState<RoomMember>();
+      const list: RoomMember[] = [];
+      for (const entries of Object.values(state)) {
+        if (entries && entries.length > 0) {
+          list.push(entries[0]);
+        }
+      }
+      list.sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.nickname.localeCompare(b.nickname));
+      cb.onMembersChange(list);
+    };
+
+    ch.on('presence', {event: 'sync'}, emitMembers)
+      .on('presence', {event: 'join'}, emitMembers)
+      .on('presence', {event: 'leave'}, emitMembers)
+      .on('broadcast', {event: 'race_start'}, ({payload}) => {
+        if (payload && typeof payload.seed === 'number') {
+          cb.onRaceStart(payload as RaceStartPayload);
+        }
+      })
+      .on('broadcast', {event: 'telemetry'}, ({payload}) => {
+        if (payload && payload.playerId && payload.playerId !== this.myPlayerId) {
+          cb.onRivalUpdate({
+            ...(payload as Omit<RivalTelemetry, 'updatedAt'>),
+            updatedAt: Date.now(),
+          });
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          cb.onStatusChange('connected');
+          await ch.track({
+            playerId: this.myPlayerId,
+            nickname: myNickname,
+            skinId: mySkinId,
+            isHost: this.isHost,
+          });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          cb.onStatusChange('error', 'No se pudo conectar a la sala');
+        }
+      });
+  }
+
+  async updateMyPresence(nickname: string, skinId: RhinoSkinId): Promise<void> {
+    if (!this.channel) return;
+    await this.channel.track({
+      playerId: this.myPlayerId,
+      nickname,
+      skinId,
+      isHost: this.isHost,
+    });
+  }
+
+  async broadcastRaceStart(seed: number, worldId: WorldThemeId): Promise<void> {
+    if (!this.channel) return;
+    await this.channel.send({
+      type: 'broadcast',
+      event: 'race_start',
+      payload: {seed, worldId, startedAt: Date.now()},
+    });
+  }
+
+  sendTelemetry(
+    data: Omit<RivalTelemetry, 'playerId' | 'updatedAt'>,
+    force = false,
+  ): void {
+    if (!this.channel) return;
+    const now = performance.now();
+    if (!force && now - this.lastSendMs < 85) return; // ~12 Hz smooth throttle
+    this.lastSendMs = now;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'telemetry',
+      payload: {
+        ...data,
+        playerId: this.myPlayerId,
+      },
+    });
+  }
+
+  disconnect(): void {
+    if (this.channel) {
+      const sb = getSupabase();
+      void sb.removeChannel(this.channel);
+      this.channel = null;
+    }
+  }
+}

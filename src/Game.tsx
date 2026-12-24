@@ -35,7 +35,8 @@ import type {
 } from './types';
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
 import {haptics} from './utils/haptics';
-import type {RhinoSkinDef, WorldThemeDef} from './utils/shop';
+import type {RivalTelemetry} from './utils/multiplayer';
+import {getSkinById, type RhinoSkinDef, type RhinoSkinId, type WorldThemeDef} from './utils/shop';
 
 declare interface PlaygroundWindow extends Window {
   __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
@@ -202,6 +203,18 @@ interface SceneProps {
   bestScoreRef: MutableRefObject<number>;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
+  trackSeed: number;
+  rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
+  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId}>;
+  onLiveTelemetry?: (snap: {
+    x: number;
+    y: number;
+    distance: number;
+    score: number;
+    hearts: number;
+    stampede: boolean;
+    ended: boolean;
+  }, force?: boolean) => void;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -434,6 +447,10 @@ function Scene({
   bestScoreRef,
   activeSkin,
   activeWorld,
+  trackSeed,
+  rivalsRef,
+  rivalRoster,
+  onLiveTelemetry,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -517,6 +534,7 @@ function Scene({
   const nextPopupIdRef = useRef(1);
   const nextWaveZRef = useRef(-38);
   const waveCountRef = useRef(0);
+  const waveRngRef = useRef<() => number>(createSeededRng(trackSeed || 1337));
   const nextMilestoneDistRef = useRef(getConfig('gauntletInterval'));
 
   // Scenery chunk refs
@@ -872,20 +890,21 @@ function Scene({
     [makeObs],
   );
 
-  // Curated fair wave generator (always guarantees >= 1 safe lane or ramp path)
+  // Curated fair wave generator (deterministic per trackSeed for multiplayer & track challenges!)
   const spawnWave = useCallback(
     (zBase: number) => {
       const s = simRef.current;
       const waveIdx = waveCountRef.current++;
+      const rand = waveRngRef.current;
       const added: RunnerObstacle[] = [];
 
       const destrPool: ObstacleKind[] = ['crate', 'fence', 'tent', 'sandstone'];
-      const pickDestr = () => destrPool[Math.floor(Math.random() * destrPool.length)];
+      const pickDestr = () => destrPool[Math.floor(rand() * destrPool.length)];
       const hazPool: ObstacleKind[] =
         s.distance > 180
           ? ['boulder', 'mud', 'barricade', 'boulderGiant']
           : ['boulder', 'mud', 'barricade'];
-      const pickHaz = () => hazPool[Math.floor(Math.random() * hazPool.length)];
+      const pickHaz = () => hazPool[Math.floor(rand() * hazPool.length)];
 
       if (waveIdx === 0) {
         added.push(makeObs('crate', 0, zBase));
@@ -897,18 +916,18 @@ function Scene({
         added.push(makeObs('boulder', 3.6, zBase));
         added.push(makeObs('fruit', -3.6, zBase - 4.5));
       } else {
-        const roll = Math.random();
+        const roll = rand();
         if (roll < 0.22) {
-          const rampLane = Math.floor(Math.random() * 3);
+          const rampLane = Math.floor(rand() * 3);
           added.push(makeObs('ramp', LANE_X[rampLane], zBase));
           added.push(makeObs('fruit', LANE_X[rampLane], zBase - 7.5));
-          const hazKind = Math.random() > 0.5 ? 'barricade' : 'mud';
+          const hazKind = rand() > 0.5 ? 'barricade' : 'mud';
           added.push(makeObs(hazKind, LANE_X[0], zBase - 11));
           added.push(makeObs(hazKind, LANE_X[1], zBase - 11));
           added.push(makeObs(hazKind, LANE_X[2], zBase - 11));
           added.push(makeObs('crate', LANE_X[rampLane], zBase - 19));
         } else if (roll < 0.5) {
-          const hazLane = Math.floor(Math.random() * 3);
+          const hazLane = Math.floor(rand() * 3);
           for (let l = 0; l < 3; l++) {
             if (l === hazLane) {
               added.push(makeObs(pickHaz(), LANE_X[l], zBase));
@@ -916,18 +935,18 @@ function Scene({
               added.push(makeObs(pickDestr(), LANE_X[l], zBase));
             }
           }
-          if (Math.random() > 0.35) {
-            const fruitLane = (hazLane + 1 + Math.floor(Math.random() * 2)) % 3;
+          if (rand() > 0.35) {
+            const fruitLane = (hazLane + 1 + Math.floor(rand() * 2)) % 3;
             added.push(makeObs('fruit', LANE_X[fruitLane], zBase - 6));
           }
         } else if (roll < 0.78) {
-          const safeLane = Math.floor(Math.random() * 3);
+          const safeLane = Math.floor(rand() * 3);
           for (let l = 0; l < 3; l++) {
             if (l === safeLane) {
-              if (Math.random() > 0.35) {
+              if (rand() > 0.35) {
                 added.push(makeObs(pickDestr(), LANE_X[l], zBase));
               }
-              if (Math.random() > 0.45) {
+              if (rand() > 0.45) {
                 added.push(makeObs('fruit', LANE_X[l], zBase - 5));
               }
             } else {
@@ -935,7 +954,7 @@ function Scene({
             }
           }
         } else {
-          const side = Math.random() > 0.5 ? 1 : -1;
+          const side = rand() > 0.5 ? 1 : -1;
           added.push(makeObs('crate', side * 3.6, zBase));
           added.push(makeObs('sandstone', 0, zBase - 5.5));
           added.push(makeObs('tent', -side * 3.6, zBase - 11));
@@ -945,19 +964,19 @@ function Scene({
         }
 
         // Occasional Safari Explorer waving in the corridor (cartoon launch for +2 fruits!)
-        if (Math.random() < 0.34) {
-          const expLane = LANE_X[Math.floor(Math.random() * 3)];
+        if (rand() < 0.34) {
+          const expLane = LANE_X[Math.floor(rand() * 3)];
           added.push(makeObs('explorer', expLane, zBase - 14.5));
         }
 
         // Occasional healing heart or fruit magnet power-up on a safe offset
-        const pRoll = Math.random();
+        const pRoll = rand();
         const needsHeart = s.hearts < s.maxHearts;
         if (needsHeart && pRoll < 0.16) {
-          const lane = LANE_X[Math.floor(Math.random() * 3)];
+          const lane = LANE_X[Math.floor(rand() * 3)];
           added.push(makeObs('heartPickup', lane, zBase - 15));
         } else if (s.magnetTimer <= 0 && pRoll >= 0.16 && pRoll < 0.27) {
-          const lane = LANE_X[Math.floor(Math.random() * 3)];
+          const lane = LANE_X[Math.floor(rand() * 3)];
           added.push(makeObs('magnetPickup', lane, zBase - 15));
         }
       }
@@ -1734,6 +1753,20 @@ function Scene({
                 if (finalScore > bestScoreRef.current) {
                   bestScoreRef.current = finalScore;
                 }
+                if (onLiveTelemetry) {
+                  onLiveTelemetry(
+                    {
+                      x: s.rhinoX,
+                      y: s.rhinoY,
+                      distance: Math.floor(s.distance),
+                      score: finalScore,
+                      hearts: 0,
+                      stampede: false,
+                      ended: true,
+                    },
+                    true,
+                  );
+                }
                 pushHud('');
                 setGameState((prev) => ({
                   ...prev,
@@ -1841,6 +1874,19 @@ function Scene({
 
     // Update instanced VFX pools (show wind lines during Stampede OR Gauntlet Surge!)
     updateVfx(dt, s.stampedeActive || s.surgeTimer > 0, s.speed);
+
+    // Broadcast live telemetry during multiplayer race (throttled internally to ~12 Hz)
+    if (activeRun && onLiveTelemetry) {
+      onLiveTelemetry({
+        x: s.rhinoX,
+        y: s.rhinoY,
+        distance: Math.floor(s.distance),
+        score: Math.floor(s.scoreFloat),
+        hearts: s.hearts,
+        stampede: s.stampedeActive,
+        ended: false,
+      });
+    }
 
     // Throttled HUD updates
     s.hudPushTimer += dt;
@@ -2240,6 +2286,18 @@ function Scene({
       {/* Player low-poly Rhinoceros hero */}
       <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} />
 
+      {/* Live Multiplayer Rival 3D Rhinos racing alongside on the exact same seeded track! */}
+      {rivalsRef &&
+        rivalRoster.map((rival) => (
+          <RivalRhinoSlot
+            key={rival.playerId}
+            playerId={rival.playerId}
+            skin={getSkinById(rival.skinId)}
+            rivalsRef={rivalsRef}
+            playerDistRef={simRef}
+          />
+        ))}
+
       {/* Instanced flying debris chunks */}
       <instancedMesh
         ref={debrisMeshRef}
@@ -2276,6 +2334,90 @@ function Scene({
         <octahedronGeometry args={[1, 0]} />
         <meshBasicMaterial ref={moteMatRef} color="#fff1be" transparent opacity={0.62} />
       </instancedMesh>
+    </group>
+  );
+}
+
+function RivalRhinoSlot({
+  playerId,
+  skin,
+  rivalsRef,
+  playerDistRef,
+}: {
+  playerId: string;
+  skin: RhinoSkinDef;
+  rivalsRef: MutableRefObject<Map<string, RivalTelemetry>>;
+  playerDistRef: MutableRefObject<{distance: number}>;
+}) {
+  const animRefs = useRef<RhinoAnimRefs>({
+    root: null,
+    body: null,
+    head: null,
+    legFL: null,
+    legFR: null,
+    legBL: null,
+    legBR: null,
+    tail: null,
+    earL: null,
+    earR: null,
+    hornMain: null,
+    hornSmall: null,
+    bodyMat: null,
+    darkMat: null,
+    aura: null,
+    light: null,
+  });
+  const markerRef = useRef<THREE.Mesh>(null);
+  const smoothPos = useRef({x: 0, y: 0, z: -4});
+
+  useFrame(({clock}, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const data = rivalsRef.current.get(playerId);
+    const r = animRefs.current;
+    if (!r.root) return;
+
+    if (!data || Date.now() - data.updatedAt > 9000) {
+      r.root.visible = false;
+      if (markerRef.current) markerRef.current.visible = false;
+      return;
+    }
+
+    const targetZ = -(data.distance - playerDistRef.current.distance) / 0.48;
+    const inRange = !data.ended && targetZ > -92 && targetZ < 16;
+    r.root.visible = inRange;
+    if (markerRef.current) markerRef.current.visible = inRange;
+    if (!inRange) return;
+
+    smoothPos.current.x = approach(smoothPos.current.x, data.x, 12, dt);
+    smoothPos.current.y = approach(smoothPos.current.y, data.y, 14, dt);
+    smoothPos.current.z = approach(smoothPos.current.z, targetZ, 10, dt);
+
+    const t = clock.getElapsedTime();
+    r.root.position.set(smoothPos.current.x, smoothPos.current.y, smoothPos.current.z);
+    const sw = Math.sin(t * 14) * 0.65;
+    if (r.legFL) r.legFL.rotation.x = sw;
+    if (r.legBR) r.legBR.rotation.x = sw;
+    if (r.legFR) r.legFR.rotation.x = -sw;
+    if (r.legBL) r.legBL.rotation.x = -sw;
+    if (r.aura) r.aura.visible = data.stampede;
+
+    if (markerRef.current) {
+      markerRef.current.position.set(
+        smoothPos.current.x,
+        smoothPos.current.y + 3.05 + Math.sin(t * 5) * 0.14,
+        smoothPos.current.z,
+      );
+      markerRef.current.rotation.y = t * 2.5;
+    }
+  });
+
+  return (
+    <group>
+      <RhinoModel animRefs={animRefs} skin={skin} />
+      <mesh ref={markerRef} visible={false}>
+        <octahedronGeometry args={[0.35, 0]} />
+        <meshBasicMaterial color="#38bdf8" toneMapped={false} />
+      </mesh>
     </group>
   );
 }
@@ -2477,6 +2619,10 @@ export function Game({
   graphicsQuality,
   activeSkin,
   activeWorld,
+  trackSeed,
+  rivalsRef,
+  rivalRoster,
+  onLiveTelemetry,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -2498,6 +2644,18 @@ export function Game({
   graphicsQuality: 'high' | 'low';
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
+  trackSeed: number;
+  rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
+  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId}>;
+  onLiveTelemetry?: (snap: {
+    x: number;
+    y: number;
+    distance: number;
+    score: number;
+    hearts: number;
+    stampede: boolean;
+    ended: boolean;
+  }, force?: boolean) => void;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -2596,6 +2754,10 @@ export function Game({
                   bestScoreRef={bestScoreRef}
                   activeSkin={activeSkin}
                   activeWorld={activeWorld}
+                  trackSeed={trackSeed}
+                  rivalsRef={rivalsRef}
+                  rivalRoster={rivalRoster}
+                  onLiveTelemetry={onLiveTelemetry}
                   stampedeDuration={stampedeDuration}
                   magnetDuration={magnetDuration}
                   fruitFuryGain={fruitFuryGain}
