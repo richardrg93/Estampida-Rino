@@ -1,6 +1,5 @@
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {Bloom, EffectComposer} from '@react-three/postprocessing';
-import {CuboidCollider, Physics, RigidBody} from '@react-three/rapier';
 import type {MutableRefObject} from 'react';
 import React, {
   Component,
@@ -36,7 +35,13 @@ import type {
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
 import {haptics} from './utils/haptics';
 import type {RivalTelemetry} from './utils/multiplayer';
-import {getSkinById, type RhinoSkinDef, type RhinoSkinId, type WorldThemeDef} from './utils/shop';
+import {
+  getSkinById,
+  type AnimalId,
+  type RhinoSkinDef,
+  type RhinoSkinId,
+  type WorldThemeDef,
+} from './utils/shop';
 
 declare interface PlaygroundWindow extends Window {
   __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
@@ -201,11 +206,13 @@ interface SceneProps {
   isPausedOverlay: boolean;
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
+  graphicsQuality: 'ultra' | 'low' | 'high';
+  activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
   trackSeed: number;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
-  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId}>;
+  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
     x: number;
     y: number;
@@ -445,6 +452,8 @@ function Scene({
   isPausedOverlay,
   assistOnRef,
   bestScoreRef,
+  graphicsQuality,
+  activeAnimal,
   activeSkin,
   activeWorld,
   trackSeed,
@@ -462,6 +471,9 @@ function Scene({
   onToggleSfxMute,
 }: SceneProps) {
   const {camera, size, scene} = useThree();
+  const isUltra = graphicsQuality === 'ultra';
+  const isUltraRef = useRef(isUltra);
+  isUltraRef.current = isUltra;
   const dirtTex = useMemo(() => createDirtTexture(activeWorld), [activeWorld]);
   const grassTex = useMemo(() => createSavannaGrassTexture(activeWorld), [activeWorld]);
   const skyMaterial = useMemo(() => createDynamicSkyMaterial(), []);
@@ -709,9 +721,10 @@ function Scene({
   // Helper: spawn low-poly flying debris chunks
   const spawnDebris = useCallback(
     (x: number, y: number, z: number, kind: ObstacleKind, count: number, power = 1) => {
+      const effectiveCount = isUltraRef.current ? Math.max(3, Math.ceil(count * 0.35)) : count;
       const palette = getDebrisColors(kind);
       const pool = debrisPool.current;
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < effectiveCount; i++) {
         const idx = debrisCursor.current % DEBRIS_MAX;
         debrisCursor.current++;
         const p = pool[idx];
@@ -750,8 +763,9 @@ function Scene({
       speedMult = 1,
       scaleMult = 1,
     ) => {
+      const effectiveCount = isUltraRef.current ? Math.max(2, Math.ceil(count * 0.35)) : count;
       const pool = dustPool.current;
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < effectiveCount; i++) {
         const idx = dustCursor.current % DUST_MAX;
         dustCursor.current++;
         const p = pool[idx];
@@ -1168,7 +1182,16 @@ function Scene({
         if (g) g.position.set(obs.x, obs.y, obs.z);
       }
       s.stridePhase += dt * 7.5;
-      updateRhinoVisuals(rhinoAnimRefs.current, shadowRef.current, s, tClock, 0, false, activeSkin);
+      updateRhinoVisuals(
+        rhinoAnimRefs.current,
+        shadowRef.current,
+        s,
+        tClock,
+        0,
+        false,
+        activeSkin,
+        activeAnimal,
+      );
 
       const aspect = size.width / Math.max(1, size.height);
       const baseFov = getConfig('fov');
@@ -1818,6 +1841,7 @@ function Scene({
       s.steerSmoothed,
       activeRun,
       activeSkin,
+      activeAnimal,
     );
 
     // Expanding dust shockwave ring on jump landing
@@ -2087,8 +2111,8 @@ function Scene({
         ref={sunLightRef}
         intensity={getConfig('sunIntensity')}
         color={getConfig('sunColor')}
-        castShadow
-        shadow-mapSize={[1024, 1024]}
+        castShadow={graphicsQuality === 'high'}
+        shadow-mapSize={[512, 512]}
         shadow-camera-near={1}
         shadow-camera-far={75}
         shadow-camera-left={-22}
@@ -2126,17 +2150,19 @@ function Scene({
           />
         </mesh>
       </group>
-      <points geometry={starGeo}>
-        <pointsMaterial
-          ref={starMatRef}
-          color="#eef5ff"
-          size={1.6}
-          sizeAttenuation
-          transparent
-          opacity={0}
-          fog={false}
-        />
-      </points>
+      {!isUltra && (
+        <points geometry={starGeo}>
+          <pointsMaterial
+            ref={starMatRef}
+            color="#eef5ff"
+            size={1.6}
+            sizeAttenuation
+            transparent
+            opacity={0}
+            fog={false}
+          />
+        </points>
+      )}
 
       {/* Stylized distant mountain silhouettes */}
       {mountains.map((m, idx) => (
@@ -2150,32 +2176,22 @@ function Scene({
         </mesh>
       ))}
 
-      {/* Flat playable ochre dirt corridor wrapped in thick Rapier collider */}
-      <RigidBody type="fixed" friction={0.4} colliders={false}>
-        <CuboidCollider args={[30, 0.5, 110]} position={[0, -0.5, -50]} />
-        <CuboidCollider
-          args={[1, 4, 110]}
-          position={[-getConfig('corridorHalfWidth') - 1, 2, -50]}
-        />
-        <CuboidCollider
-          args={[1, 4, 110]}
-          position={[getConfig('corridorHalfWidth') + 1, 2, -50]}
-        />
-
-        <mesh position={[0, 0, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      {/* Flat playable corridor & verges (pure lightweight mesh — zero Rapier WASM overhead!) */}
+      <group>
+        <mesh position={[0, 0, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={graphicsQuality === 'high'}>
           <planeGeometry args={[getConfig('corridorHalfWidth') * 2 + 1.4, 210]} />
           <meshStandardMaterial map={dirtTex} roughness={0.94} />
         </mesh>
 
-        <mesh position={[-52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <mesh position={[-52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={graphicsQuality === 'high'}>
           <planeGeometry args={[92, 220]} />
           <meshStandardMaterial map={grassTex} roughness={0.96} />
         </mesh>
-        <mesh position={[52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <mesh position={[52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={graphicsQuality === 'high'}>
           <planeGeometry args={[92, 220]} />
           <meshStandardMaterial map={grassTex} roughness={0.96} />
         </mesh>
-      </RigidBody>
+      </group>
 
       {/* Looping roadside low-poly savanna chunks */}
       {sceneryData.map((chunk, idx) => (
@@ -2208,32 +2224,34 @@ function Scene({
               emissiveColor={activeWorld.cliffEmissive}
             />
           ))}
-          {chunk.tufts.map((gf, gIdx) => (
-            <group
-              key={`gf-${gIdx}`}
-              position={[gf.x, 0, gf.z]}
-              rotation={[0, gf.rotY, 0]}
-              scale={[gf.scale, gf.scale, gf.scale]}>
-              <mesh position={[0, 0.34, 0]} rotation={[0.1, 0, 0.14]}>
-                <coneGeometry args={[0.18, 0.72, 4]} />
-                <meshStandardMaterial color="#b99c30" roughness={0.9} flatShading />
+          {!isUltra &&
+            chunk.tufts.map((gf, gIdx) => (
+              <group
+                key={`gf-${gIdx}`}
+                position={[gf.x, 0, gf.z]}
+                rotation={[0, gf.rotY, 0]}
+                scale={[gf.scale, gf.scale, gf.scale]}>
+                <mesh position={[0, 0.34, 0]} rotation={[0.1, 0, 0.14]}>
+                  <coneGeometry args={[0.18, 0.72, 4]} />
+                  <meshStandardMaterial color="#b99c30" roughness={0.9} flatShading />
+                </mesh>
+                <mesh position={[0.2, 0.28, 0.08]} rotation={[-0.1, 0, -0.24]}>
+                  <coneGeometry args={[0.15, 0.58, 4]} />
+                  <meshStandardMaterial color="#8d9b36" roughness={0.9} flatShading />
+                </mesh>
+              </group>
+            ))}
+          {!isUltra &&
+            chunk.rocks.map((rk, rIdx) => (
+              <mesh
+                key={`rk-${rIdx}`}
+                position={[rk.x, rk.scale * 0.42, rk.z]}
+                rotation={[0.2, rk.rotY, 0.1]}
+                scale={[rk.scale, rk.scale * 0.72, rk.scale]}>
+                <dodecahedronGeometry args={[1, 0]} />
+                <meshStandardMaterial color="#a65b3c" roughness={0.92} flatShading />
               </mesh>
-              <mesh position={[0.2, 0.28, 0.08]} rotation={[-0.1, 0, -0.24]}>
-                <coneGeometry args={[0.15, 0.58, 4]} />
-                <meshStandardMaterial color="#8d9b36" roughness={0.9} flatShading />
-              </mesh>
-            </group>
-          ))}
-          {chunk.rocks.map((rk, rIdx) => (
-            <mesh
-              key={`rk-${rIdx}`}
-              position={[rk.x, rk.scale * 0.42, rk.z]}
-              rotation={[0.2, rk.rotY, 0.1]}
-              scale={[rk.scale, rk.scale * 0.72, rk.scale]}>
-              <dodecahedronGeometry args={[1, 0]} />
-              <meshStandardMaterial color="#a65b3c" roughness={0.92} flatShading />
-            </mesh>
-          ))}
+            ))}
         </group>
       ))}
 
@@ -2284,16 +2302,17 @@ function Scene({
         <meshBasicMaterial color="#3d220e" transparent opacity={0.48} depthWrite={false} />
       </mesh>
 
-      {/* Player low-poly Rhinoceros hero */}
-      <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} />
+      {/* Player low-poly Hero (Rhino / Wolf / T-Rex / Triceratops / Stegosaurus / Lion) */}
+      <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
 
-      {/* Live Multiplayer Rival 3D Rhinos racing alongside on the exact same seeded track! */}
+      {/* Live Multiplayer Rival 3D Animals racing alongside on the exact same seeded track! */}
       {rivalsRef &&
         rivalRoster.map((rival) => (
           <RivalRhinoSlot
             key={rival.playerId}
             playerId={rival.playerId}
             skin={getSkinById(rival.skinId)}
+            animal={rival.animalId ?? 'rhino'}
             rivalsRef={rivalsRef}
             playerDistRef={simRef}
           />
@@ -2327,14 +2346,16 @@ function Scene({
         <meshBasicMaterial transparent opacity={0.82} toneMapped={false} />
       </instancedMesh>
 
-      {/* Instanced drifting sunlit dust / twilight firefly motes */}
-      <instancedMesh
-        ref={moteMeshRef}
-        args={[undefined, undefined, MOTE_MAX]}
-        frustumCulled={false}>
-        <octahedronGeometry args={[1, 0]} />
-        <meshBasicMaterial ref={moteMatRef} color="#fff1be" transparent opacity={0.62} />
-      </instancedMesh>
+      {/* Instanced drifting sunlit dust / twilight firefly motes (skipped on ultra-light phones) */}
+      {!isUltra && (
+        <instancedMesh
+          ref={moteMeshRef}
+          args={[undefined, undefined, MOTE_MAX]}
+          frustumCulled={false}>
+          <octahedronGeometry args={[1, 0]} />
+          <meshBasicMaterial ref={moteMatRef} color="#fff1be" transparent opacity={0.62} />
+        </instancedMesh>
+      )}
     </group>
   );
 }
@@ -2342,11 +2363,13 @@ function Scene({
 function RivalRhinoSlot({
   playerId,
   skin,
+  animal,
   rivalsRef,
   playerDistRef,
 }: {
   playerId: string;
   skin: RhinoSkinDef;
+  animal: AnimalId;
   rivalsRef: MutableRefObject<Map<string, RivalTelemetry>>;
   playerDistRef: MutableRefObject<{distance: number}>;
 }) {
@@ -2414,13 +2437,31 @@ function RivalRhinoSlot({
 
   return (
     <group>
-      <RhinoModel animRefs={animRefs} skin={skin} />
+      <RhinoModel animRefs={animRefs} skin={skin} animal={animal} />
       <mesh ref={markerRef} visible={false}>
         <octahedronGeometry args={[0.35, 0]} />
         <meshBasicMaterial color="#38bdf8" toneMapped={false} />
       </mesh>
     </group>
   );
+}
+
+function getAnimalBaseColors(animal: AnimalId, skin: RhinoSkinDef): {body: string; dark: string} {
+  if (skin.id !== 'classic' || animal === 'rhino') {
+    return {body: skin.body, dark: skin.dark};
+  }
+  switch (animal) {
+    case 'wolf':
+      return {body: '#64748b', dark: '#334155'};
+    case 'trex':
+      return {body: '#15803d', dark: '#14532d'};
+    case 'triceratops':
+      return {body: '#0f766e', dark: '#115e59'};
+    case 'stego':
+      return {body: '#0369a1', dark: '#1e3a8a'};
+    case 'lion':
+      return {body: '#d97706', dark: '#78350f'};
+  }
 }
 
 function updateRhinoVisuals(
@@ -2441,6 +2482,7 @@ function updateRhinoVisuals(
   steerSmoothed: number,
   activeRun: boolean,
   skin: RhinoSkinDef,
+  animal: AnimalId,
 ) {
   if (r.root) {
     r.root.position.set(s.rhinoX, s.rhinoY, 0);
@@ -2497,13 +2539,14 @@ function updateRhinoVisuals(
     r.hornSmall.color.set(s.stampedeActive ? '#ffe97d' : skin.horn);
     r.hornSmall.emissive.set(s.stampedeActive ? '#ffaa00' : skin.hornEmissive);
   }
+  const baseCols = getAnimalBaseColors(animal, skin);
   if (r.bodyMat) {
-    r.bodyMat.color.set(s.stampedeActive ? '#f5b832' : skin.body);
+    r.bodyMat.color.set(s.stampedeActive ? '#f5b832' : baseCols.body);
     r.bodyMat.emissive.set(s.stampedeActive ? '#b56e00' : skin.bodyEmissive);
     r.bodyMat.emissiveIntensity = s.stampedeActive ? 0.45 : skin.bodyEmissiveBase;
   }
   if (r.darkMat) {
-    r.darkMat.color.set(s.stampedeActive ? '#ff9f1c' : skin.dark);
+    r.darkMat.color.set(s.stampedeActive ? '#ff9f1c' : baseCols.dark);
   }
   if (r.aura) {
     r.aura.visible = s.stampedeActive;
@@ -2618,6 +2661,7 @@ export function Game({
   assistOnRef,
   bestScoreRef,
   graphicsQuality,
+  activeAnimal,
   activeSkin,
   activeWorld,
   trackSeed,
@@ -2642,12 +2686,13 @@ export function Game({
   isPausedOverlay: boolean;
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
-  graphicsQuality: 'high' | 'low';
+  graphicsQuality: 'ultra' | 'low' | 'high';
+  activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
   trackSeed: number;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
-  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId}>;
+  rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
     x: number;
     y: number;
@@ -2732,47 +2777,43 @@ export function Game({
                   : 'always'
             }
             shadows={graphicsQuality === 'high'}
-            dpr={graphicsQuality === 'high' ? [1, 1.25] : 1}
+            dpr={graphicsQuality === 'ultra' ? 0.7 : graphicsQuality === 'low' ? 1 : [1, 1.25]}
             camera={INITIAL_CAMERA}
             gl={createGlRenderer}
             style={{width: '100%', height: '100%'}}>
             <color attach="background" args={[getConfig('backgroundColor')]} />
             <CanvasSleepInvalidator status={gameState.status} visible={isPageVisible} />
             <Suspense fallback={null}>
-              <Physics
-                gravity={[0, getConfig('gravity'), 0]}
-                paused={gameState.status !== 'PLAYING' || isPausedOverlay}
-                timeStep={1 / 60}
-                interpolate={false}>
-                <Scene
-                  gameState={gameState}
-                  setGameState={setGameState}
-                  inputRef={inputRef}
-                  touchRef={touchRef}
-                  gameStateRef={gameStateRef}
-                  isPausedOverlay={isPausedOverlay}
-                  assistOnRef={assistOnRef}
-                  bestScoreRef={bestScoreRef}
-                  activeSkin={activeSkin}
-                  activeWorld={activeWorld}
-                  trackSeed={trackSeed}
-                  rivalsRef={rivalsRef}
-                  rivalRoster={rivalRoster}
-                  onLiveTelemetry={onLiveTelemetry}
-                  stampedeDuration={stampedeDuration}
-                  magnetDuration={magnetDuration}
-                  fruitFuryGain={fruitFuryGain}
-                  reviveTrigger={reviveTrigger}
-                  onEarnFruits={onEarnFruits}
-                  onHudUpdate={onHudUpdate}
-                  onSpawnPopup={onSpawnPopup}
-                  onTogglePause={onTogglePause}
-                  onToggleSfxMute={onToggleSfxMute}
-                />
-              </Physics>
+              <Scene
+                gameState={gameState}
+                setGameState={setGameState}
+                inputRef={inputRef}
+                touchRef={touchRef}
+                gameStateRef={gameStateRef}
+                isPausedOverlay={isPausedOverlay}
+                assistOnRef={assistOnRef}
+                bestScoreRef={bestScoreRef}
+                graphicsQuality={graphicsQuality}
+                activeAnimal={activeAnimal}
+                activeSkin={activeSkin}
+                activeWorld={activeWorld}
+                trackSeed={trackSeed}
+                rivalsRef={rivalsRef}
+                rivalRoster={rivalRoster}
+                onLiveTelemetry={onLiveTelemetry}
+                stampedeDuration={stampedeDuration}
+                magnetDuration={magnetDuration}
+                fruitFuryGain={fruitFuryGain}
+                reviveTrigger={reviveTrigger}
+                onEarnFruits={onEarnFruits}
+                onHudUpdate={onHudUpdate}
+                onSpawnPopup={onSpawnPopup}
+                onTogglePause={onTogglePause}
+                onToggleSfxMute={onToggleSfxMute}
+              />
 
               {graphicsQuality === 'high' && (
-                <EffectComposer multisampling={2}>
+                <EffectComposer multisampling={0}>
                   <Bloom
                     luminanceThreshold={1.08}
                     luminanceSmoothing={0.85}

@@ -53,6 +53,8 @@ import {
   type RoomMember,
 } from './utils/multiplayer';
 import {
+  ANIMAL_CATALOG,
+  getAnimalById,
   getEffectiveFruitFuryGain,
   getEffectiveMagnetDuration,
   getEffectiveStampedeDuration,
@@ -64,6 +66,7 @@ import {
   saveProgress,
   UPGRADE_DEFS,
   WORLD_THEMES,
+  type AnimalId,
   type PlayerProgress,
   type RhinoSkinId,
   type UpgradeKey,
@@ -172,7 +175,7 @@ export default function App() {
   const [isShopOpen, setIsShopOpen] = useState(false);
   const [isMultiplayerOpen, setIsMultiplayerOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
-  const [shopTab, setShopTab] = useState<'skins' | 'worlds' | 'upgrades'>('skins');
+  const [shopTab, setShopTab] = useState<'animals' | 'skins' | 'worlds' | 'upgrades'>('animals');
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [reviveTrigger, setReviveTrigger] = useState(0);
 
@@ -209,12 +212,20 @@ export default function App() {
     progress: 0,
     message: '',
   });
-  const [graphicsQuality, setGraphicsQuality] = useState<'high' | 'low'>(() => {
+  const [graphicsQuality, setGraphicsQuality] = useState<'ultra' | 'low' | 'high'>(() => {
     try {
       const saved = localStorage.getItem('rhino_stampede_quality');
-      return saved === 'low' ? 'low' : 'high';
-    } catch {
+      if (saved === 'ultra' || saved === 'low' || saved === 'high') return saved;
+      // Smart auto-detection: low-end phones default to Ultra-Light ('ultra'), other mobile to 'low'
+      const nav = navigator as Navigator & {deviceMemory?: number};
+      const isTouch = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const cores = nav.hardwareConcurrency ?? 4;
+      const mem = nav.deviceMemory ?? 4;
+      if (isTouch && (cores <= 4 || mem <= 4)) return 'ultra';
+      if (isTouch) return 'low';
       return 'high';
+    } catch {
+      return 'low';
     }
   });
   const assistOnRef = useRef(assistOn);
@@ -436,8 +447,8 @@ export default function App() {
   const handleChangeNickname = useCallback((val: string) => {
     setNickname(val);
     const clean = setPlayerNickname(val);
-    void roomRef.current?.updateMyPresence(clean, progress.equippedSkin);
-  }, [progress.equippedSkin]);
+    void roomRef.current?.updateMyPresence(clean, progress.equippedSkin, progress.equippedAnimal);
+  }, [progress.equippedSkin, progress.equippedAnimal]);
 
   const handleLoadLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
@@ -479,7 +490,7 @@ export default function App() {
       setRoomCode(room.code);
       setIsRoomHost(host);
       setRoomError('');
-      room.connect(nickname, progress.equippedSkin, {
+      room.connect(nickname, progress.equippedSkin, progress.equippedAnimal, {
         onStatusChange: (status, msg) => {
           setRoomStatus(status);
           if (msg) setRoomError(msg);
@@ -549,12 +560,13 @@ export default function App() {
         {
           nickname,
           skinId: progress.equippedSkin,
+          animalId: progress.equippedAnimal,
           ...snap,
         },
         force,
       );
     },
-    [isLiveRace, nickname, progress.equippedSkin],
+    [isLiveRace, nickname, progress.equippedSkin, progress.equippedAnimal],
   );
 
   // Clean up Realtime room on unmount
@@ -568,6 +580,34 @@ export default function App() {
     if (amount <= 0) return;
     setProgress((prev) => {
       const next: PlayerProgress = {...prev, fruits: prev.fruits + amount};
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectOrBuyAnimal = useCallback((animalId: AnimalId) => {
+    const def = getAnimalById(animalId);
+    setProgress((prev) => {
+      const owned = prev.ownedAnimals.includes(animalId);
+      if (owned) {
+        gameAudio.playConfirmSelect();
+        haptics.tap();
+        const next: PlayerProgress = {...prev, equippedAnimal: animalId};
+        saveProgress(next);
+        return next;
+      }
+      if (prev.fruits < def.price) {
+        gameAudio.playCrispClick();
+        return prev;
+      }
+      gameAudio.playPowerupChime();
+      haptics.pickup();
+      const next: PlayerProgress = {
+        ...prev,
+        fruits: prev.fruits - def.price,
+        ownedAnimals: [...prev.ownedAnimals, animalId],
+        equippedAnimal: animalId,
+      };
       saveProgress(next);
       return next;
     });
@@ -683,7 +723,7 @@ export default function App() {
 
   const handleToggleQuality = useCallback(() => {
     setGraphicsQuality((prev) => {
-      const next = prev === 'high' ? 'low' : 'high';
+      const next = prev === 'ultra' ? 'low' : prev === 'low' ? 'high' : 'ultra';
       try {
         localStorage.setItem('rhino_stampede_quality', next);
       } catch {
@@ -826,13 +866,25 @@ export default function App() {
     !isMultiplayerOpen &&
     !isLeaderboardOpen;
   const furyFull = hud.fury >= 100 && !hud.stampedeActive;
+  const activeAnimalDef = getAnimalById(progress.equippedAnimal);
   const activeSkin = getSkinById(progress.equippedSkin);
   const activeWorld = getWorldById(overrideWorld ?? progress.equippedWorld);
+  const qualityLabel =
+    graphicsQuality === 'ultra'
+      ? 'Gama Baja'
+      : graphicsQuality === 'low'
+        ? 'Fluido'
+        : 'Alto';
   const myPlayerId = getPlayerId();
   const rivalRoster = isLiveRace
     ? roomMembers
         .filter((m) => m.playerId !== myPlayerId)
-        .map((m) => ({playerId: m.playerId, nickname: m.nickname, skinId: m.skinId}))
+        .map((m) => ({
+          playerId: m.playerId,
+          nickname: m.nickname,
+          skinId: m.skinId,
+          animalId: m.animalId,
+        }))
     : [];
   const liveStandings = isLiveRace
     ? [
@@ -860,6 +912,9 @@ export default function App() {
   const magnetDuration = getEffectiveMagnetDuration(progress);
   const fruitFuryGain = getEffectiveFruitFuryGain(progress);
   const canAffordAnything =
+    ANIMAL_CATALOG.some(
+      (a) => !progress.ownedAnimals.includes(a.id) && progress.fruits >= a.price,
+    ) ||
     RHINO_SKINS.some(
       (s) => !progress.ownedSkins.includes(s.id) && progress.fruits >= s.price,
     ) ||
@@ -1012,6 +1067,7 @@ export default function App() {
           assistOnRef={assistOnRef}
           bestScoreRef={bestScoreRef}
           graphicsQuality={graphicsQuality}
+          activeAnimal={progress.equippedAnimal}
           activeSkin={activeSkin}
           activeWorld={activeWorld}
           trackSeed={trackSeed}
@@ -1226,7 +1282,7 @@ export default function App() {
                   🍊 {progress.fruits}
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
-                  {activeSkin.name}
+                  {activeAnimalDef.emoji} {activeAnimalDef.name}
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
                   {activeWorld.emoji} {activeWorld.name}
@@ -1309,7 +1365,7 @@ export default function App() {
                 onClick={handleToggleQuality}
                 className="px-3 py-1 rounded-full bg-[#472512] hover:bg-[#5c3018] border border-amber-500/50 text-amber-200 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer">
                 <Sparkles size={13} className="text-amber-300" />
-                Gráficos: {graphicsQuality === 'high' ? 'Alto' : 'Fluido (60 FPS)'}
+                Gráficos: {qualityLabel}
               </button>
               <button
                 type="button"
@@ -1433,7 +1489,7 @@ export default function App() {
                 onClick={handleToggleQuality}
                 className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
                 <Sparkles size={15} />
-                Gráficos: {graphicsQuality === 'high' ? 'Alto' : 'Fluido'}
+                Gráficos: {qualityLabel}
               </button>
               <button
                 type="button"
@@ -1567,20 +1623,33 @@ export default function App() {
               </div>
             </div>
 
-            {/* Shop Tabs (Skins / Mundos / Mejoras) */}
-            <div className="w-full grid grid-cols-3 gap-1.5">
+            {/* Shop Tabs (Animales / Skins / Mundos / Mejoras) */}
+            <div className="w-full grid grid-cols-4 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setShopTab('animals');
+                }}
+                className={`py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
+                  shopTab === 'animals'
+                    ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                    : 'bg-[#432211] text-amber-200 border-amber-600/50'
+                }`}>
+                Animales
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setShopTab('skins');
                 }}
-                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                className={`py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
                   shopTab === 'skins'
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
                 }`}>
-                Skins ({progress.ownedSkins.length}/{RHINO_SKINS.length})
+                Trajes
               </button>
               <button
                 type="button"
@@ -1588,12 +1657,12 @@ export default function App() {
                   gameAudio.playCrispClick();
                   setShopTab('worlds');
                 }}
-                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                className={`py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
                   shopTab === 'worlds'
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
                 }`}>
-                Mundos ({progress.ownedWorlds.length}/{WORLD_THEMES.length})
+                Mundos
               </button>
               <button
                 type="button"
@@ -1601,7 +1670,7 @@ export default function App() {
                   gameAudio.playCrispClick();
                   setShopTab('upgrades');
                 }}
-                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                className={`py-2 rounded-xl text-[11px] font-black border cursor-pointer ${
                   shopTab === 'upgrades'
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
@@ -1610,7 +1679,65 @@ export default function App() {
               </button>
             </div>
 
-            {shopTab === 'skins' ? (
+            {shopTab === 'animals' ? (
+              <div className="w-full grid grid-cols-2 gap-2">
+                {ANIMAL_CATALOG.map((animal) => {
+                  const owned = progress.ownedAnimals.includes(animal.id);
+                  const equipped = progress.equippedAnimal === animal.id;
+                  const affordable = progress.fruits >= animal.price;
+                  return (
+                    <button
+                      key={animal.id}
+                      type="button"
+                      onClick={() => handleSelectOrBuyAnimal(animal.id)}
+                      className={`rounded-xl p-2.5 border text-left flex flex-col gap-1.5 transition-transform active:scale-[0.98] cursor-pointer ${
+                        equipped
+                          ? 'bg-[#4f2a15] border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.35)]'
+                          : 'bg-[#3c1e0f] border-amber-600/50 hover:border-amber-400'
+                      }`}>
+                      <div
+                        className="w-full h-11 rounded-lg border border-white/20 flex items-center justify-between px-2.5"
+                        style={{background: animal.previewBg}}>
+                        <span className="text-lg drop-shadow">{animal.emoji}</span>
+                        {equipped ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/50 text-yellow-200 text-[10px] font-black flex items-center gap-0.5">
+                            <Check size={11} /> EN USO
+                          </span>
+                        ) : owned ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/45 text-emerald-200 text-[10px] font-black">
+                            {animal.price === 0 ? 'GRATIS' : 'TUYO'}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-black/55 text-amber-100 text-[10px] font-black flex items-center gap-0.5">
+                            <Lock size={10} /> 🍊 {animal.price}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-amber-100 leading-tight">
+                          {animal.name}
+                        </div>
+                        <div className="text-[10px] text-amber-200/75 leading-snug">
+                          {animal.subtitle}
+                        </div>
+                      </div>
+                      {!equipped && (
+                        <div
+                          className={`mt-auto w-full text-center py-1 rounded-lg text-[11px] font-black ${
+                            owned
+                              ? 'bg-amber-400 text-[#2e180c]'
+                              : affordable
+                                ? 'bg-emerald-400 text-slate-950'
+                                : 'bg-zinc-800/80 text-zinc-400'
+                          }`}>
+                          {owned ? 'Elegir' : `Comprar (🍊 ${animal.price})`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : shopTab === 'skins' ? (
               <div className="w-full grid grid-cols-2 gap-2">
                 {RHINO_SKINS.map((skin) => {
                   const owned = progress.ownedSkins.includes(skin.id);

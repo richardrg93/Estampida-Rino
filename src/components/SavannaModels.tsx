@@ -6,6 +6,7 @@ import type {ObstacleKind} from '../types';
 import {
   getSkinById,
   getWorldById,
+  type AnimalId,
   type RhinoSkinDef,
   type WorldThemeDef,
 } from '../utils/shop';
@@ -161,7 +162,6 @@ function Campfire({
 }) {
   const outerFlameRef = useRef<THREE.Mesh>(null);
   const innerFlameRef = useRef<THREE.Mesh>(null);
-  const glowLightRef = useRef<THREE.PointLight>(null);
 
   useFrame(({clock}) => {
     const t = clock.getElapsedTime();
@@ -173,9 +173,6 @@ function Campfire({
     }
     if (innerFlameRef.current) {
       innerFlameRef.current.scale.set(0.9, flick * (1.05 + nf * 0.28), 0.9);
-    }
-    if (glowLightRef.current) {
-      glowLightRef.current.intensity = (3.5 + nf * 19.0) * flick;
     }
   });
 
@@ -200,7 +197,7 @@ function Campfire({
         <cylinderGeometry args={[0.065, 0.075, 0.64, 5]} />
         <meshStandardMaterial color="#4a2914" roughness={0.95} flatShading />
       </mesh>
-      {/* Warm flickering outer & inner flames */}
+      {/* Warm flickering outer & inner flames (emissive only — zero dynamic pointLight shader stalls!) */}
       <mesh ref={outerFlameRef} position={[0, 0.46, 0]}>
         <coneGeometry args={[0.26, 0.68, 5]} />
         <meshBasicMaterial color="#ff6e1a" toneMapped={false} />
@@ -209,15 +206,6 @@ function Campfire({
         <coneGeometry args={[0.15, 0.48, 5]} />
         <meshBasicMaterial color="#ffe57a" toneMapped={false} />
       </mesh>
-      {/* Warm radial glow onto the tent canvas and dirt road */}
-      <pointLight
-        ref={glowLightRef}
-        color="#ff8c2b"
-        intensity={4}
-        distance={14}
-        decay={1.5}
-        position={[0, 0.85, 0]}
-      />
     </group>
   );
 }
@@ -335,9 +323,11 @@ export interface RhinoAnimRefs {
 export function RhinoModel({
   animRefs,
   skin = getSkinById('classic'),
+  animal = 'rhino',
 }: {
   animRefs: React.MutableRefObject<RhinoAnimRefs>;
   skin?: RhinoSkinDef;
+  animal?: AnimalId;
 }) {
   const setRef =
     <K extends keyof RhinoAnimRefs>(key: K) =>
@@ -345,6 +335,16 @@ export function RhinoModel({
       animRefs.current[key] = node;
     };
   const isSpider = skin.id === 'spider';
+
+  if (animal !== 'rhino') {
+    return (
+      <AltAnimalModel
+        animRefs={animRefs}
+        skin={skin}
+        animal={animal}
+      />
+    );
+  }
 
   return (
     <group ref={setRef('root')}>
@@ -653,6 +653,377 @@ export function RhinoModel({
   );
 }
 
+function AltAnimalModel({
+  animRefs,
+  skin,
+  animal,
+}: {
+  animRefs: React.MutableRefObject<RhinoAnimRefs>;
+  skin: RhinoSkinDef;
+  animal: Exclude<AnimalId, 'rhino'>;
+}) {
+  const setRef =
+    <K extends keyof RhinoAnimRefs>(key: K) =>
+    (node: RhinoAnimRefs[K]) => {
+      animRefs.current[key] = node;
+    };
+  const isSpider = skin.id === 'spider';
+  // Give each animal a distinct natural default look when using 'classic' skin, while fully respecting Spider/Gold/Lava/Arctic/Cyber skins!
+  const cBody =
+    skin.id === 'classic'
+      ? animal === 'wolf'
+        ? '#64748b'
+        : animal === 'trex'
+          ? '#15803d'
+          : animal === 'triceratops'
+            ? '#0f766e'
+            : animal === 'stego'
+              ? '#0369a1'
+              : '#d97706'
+      : skin.body;
+  const cDark =
+    skin.id === 'classic'
+      ? animal === 'wolf'
+        ? '#334155'
+        : animal === 'trex'
+          ? '#14532d'
+          : animal === 'triceratops'
+            ? '#115e59'
+            : animal === 'stego'
+              ? '#1e3a8a'
+              : '#78350f'
+      : skin.dark;
+  const cBelly =
+    skin.id === 'classic'
+      ? animal === 'wolf'
+        ? '#e2e8f0'
+        : animal === 'trex'
+          ? '#86efac'
+          : animal === 'triceratops'
+            ? '#5eead4'
+            : animal === 'stego'
+              ? '#4ade80'
+              : '#fcd34d'
+      : skin.belly;
+  const cAccent = skin.horn;
+
+  const isBiped = animal === 'trex';
+
+  return (
+    <group ref={setRef('root')}>
+      <group ref={setRef('body')}>
+        {/* Main torso */}
+        <mesh
+          position={[0, isBiped ? 1.52 : 1.24, isBiped ? -0.05 : 0.06]}
+          rotation={[isBiped ? 0.28 : 0, 0, 0]}
+          castShadow>
+          <boxGeometry
+            args={
+              animal === 'wolf'
+                ? [0.92, 0.78, 1.85]
+                : animal === 'lion'
+                  ? [1.0, 0.86, 1.9]
+                  : animal === 'trex'
+                    ? [1.14, 1.05, 1.65]
+                    : [1.32, 1.05, 2.0]
+            }
+          />
+          <meshStandardMaterial
+            ref={setRef('bodyMat')}
+            color={cBody}
+            emissive={skin.bodyEmissive}
+            emissiveIntensity={skin.bodyEmissiveBase}
+            metalness={skin.metalness}
+            roughness={skin.roughness}
+            flatShading
+          />
+        </mesh>
+
+        {/* Back ridge / armor / wolf ruff / stego plates */}
+        {animal === 'stego' ? (
+          <group>
+            {[-0.62, -0.22, 0.18, 0.58, 0.94].map((zp, i) => (
+              <mesh
+                key={i}
+                position={[i % 2 === 0 ? -0.18 : 0.18, 2.02 + (i === 2 ? 0.16 : 0), zp]}
+                rotation={[0, 0, i % 2 === 0 ? 0.18 : -0.18]}
+                castShadow>
+                <boxGeometry args={[0.14, 0.68, 0.42]} />
+                <meshStandardMaterial
+                  ref={i === 2 ? setRef('darkMat') : undefined}
+                  color={i % 2 === 0 ? cBelly : cDark}
+                  emissive={skin.hornEmissive}
+                  emissiveIntensity={skin.hornEmissiveBase * 0.4}
+                  flatShading
+                />
+              </mesh>
+            ))}
+          </group>
+        ) : (
+          <mesh
+            position={[0, isBiped ? 1.96 : 1.68, animal === 'wolf' || animal === 'lion' ? -0.62 : 0.02]}
+            castShadow>
+            <boxGeometry
+              args={
+                animal === 'wolf'
+                  ? [1.06, 0.56, 0.68]
+                  : animal === 'lion'
+                    ? [1.34, 1.12, 0.64]
+                    : [0.95, 0.24, 1.45]
+              }
+            />
+            <meshStandardMaterial
+              ref={setRef('darkMat')}
+              color={cDark}
+              metalness={skin.metalness}
+              roughness={skin.roughness}
+              flatShading
+            />
+          </mesh>
+        )}
+
+        {/* Underbelly */}
+        <mesh position={[0, isBiped ? 1.02 : 0.84, 0.05]}>
+          <boxGeometry args={[0.78, 0.2, 1.4]} />
+          <meshStandardMaterial color={cBelly} roughness={0.85} flatShading />
+        </mesh>
+
+        {/* Articulated Head facing -Z */}
+        <group
+          ref={setRef('head')}
+          position={[0, isBiped ? 2.15 : 1.48, isBiped ? -0.92 : -0.95]}>
+          {/* Cranium */}
+          <mesh position={[0, 0.08, -0.3]} castShadow>
+            <boxGeometry
+              args={
+                animal === 'trex'
+                  ? [0.96, 0.82, 1.08]
+                  : animal === 'wolf'
+                    ? [0.76, 0.66, 0.78]
+                    : animal === 'lion'
+                      ? [0.88, 0.78, 0.78]
+                      : [0.96, 0.78, 0.82]
+              }
+            />
+            <meshStandardMaterial
+              color={cBody}
+              metalness={skin.metalness}
+              roughness={skin.roughness}
+              flatShading
+            />
+          </mesh>
+
+          {/* Snout / Jaw */}
+          <mesh position={[0, -0.06, animal === 'trex' ? -1.02 : -0.84]} castShadow>
+            <boxGeometry
+              args={
+                animal === 'trex'
+                  ? [0.8, 0.58, 0.84]
+                  : animal === 'wolf'
+                    ? [0.46, 0.36, 0.72]
+                    : [0.68, 0.48, 0.58]
+              }
+            />
+            <meshStandardMaterial color={animal === 'wolf' ? cBelly : cBody} flatShading />
+          </mesh>
+
+          {/* Wolf/Lion black nose OR T-Rex white teeth row */}
+          {animal === 'trex' ? (
+            <group position={[0, -0.34, -1.06]}>
+              {[-0.28, -0.1, 0.1, 0.28].map((tx) => (
+                <mesh key={tx} position={[tx, 0, 0]} rotation={[Math.PI, 0, 0]}>
+                  <coneGeometry args={[0.07, 0.22, 4]} />
+                  <meshStandardMaterial
+                    ref={tx === 0.28 ? setRef('hornMain') : undefined}
+                    color={cAccent}
+                    emissive={skin.hornEmissive}
+                    emissiveIntensity={skin.hornEmissiveBase}
+                    toneMapped={false}
+                  />
+                </mesh>
+              ))}
+            </group>
+          ) : (
+            <mesh position={[0, 0.02, -1.2]}>
+              <boxGeometry args={[0.2, 0.14, 0.1]} />
+              <meshStandardMaterial color="#111827" roughness={0.4} />
+            </mesh>
+          )}
+
+          {/* Eyes */}
+          <mesh position={[-0.44, 0.18, -0.52]}>
+            <boxGeometry args={[0.1, isSpider ? 0.24 : 0.18, isSpider ? 0.3 : 0.18]} />
+            <meshStandardMaterial
+              color={animal === 'wolf' || animal === 'trex' ? '#fef08a' : '#ffffff'}
+              emissive={isSpider ? '#ffffff' : '#fbbf24'}
+              emissiveIntensity={isSpider ? 0.7 : 0.35}
+            />
+          </mesh>
+          <mesh position={[0.44, 0.18, -0.52]}>
+            <boxGeometry args={[0.1, isSpider ? 0.24 : 0.18, isSpider ? 0.3 : 0.18]} />
+            <meshStandardMaterial
+              color={animal === 'wolf' || animal === 'trex' ? '#fef08a' : '#ffffff'}
+              emissive={isSpider ? '#ffffff' : '#fbbf24'}
+              emissiveIntensity={isSpider ? 0.7 : 0.35}
+            />
+          </mesh>
+
+          {/* Wolf pointed ears / Lion round ears / Triceratops bony frill + 3 horns */}
+          {(animal === 'wolf' || animal === 'lion') && (
+            <>
+              <group ref={setRef('earL')} position={[-0.32, 0.48, -0.14]}>
+                <mesh position={[0, 0.16, 0]} castShadow>
+                  <coneGeometry args={[animal === 'wolf' ? 0.16 : 0.18, animal === 'wolf' ? 0.42 : 0.24, 4]} />
+                  <meshStandardMaterial color={cDark} flatShading />
+                </mesh>
+              </group>
+              <group ref={setRef('earR')} position={[0.32, 0.48, -0.14]}>
+                <mesh position={[0, 0.16, 0]} castShadow>
+                  <coneGeometry args={[animal === 'wolf' ? 0.16 : 0.18, animal === 'wolf' ? 0.42 : 0.24, 4]} />
+                  <meshStandardMaterial color={cDark} flatShading />
+                </mesh>
+              </group>
+            </>
+          )}
+
+          {animal === 'triceratops' && (
+            <group>
+              {/* Iconic armored head frill */}
+              <mesh position={[0, 0.42, 0.14]} rotation={[-0.36, 0, 0]} castShadow>
+                <boxGeometry args={[1.65, 1.18, 0.2]} />
+                <meshStandardMaterial color={cDark} flatShading />
+              </mesh>
+              {/* Two long forward brow horns + nose horn */}
+              <mesh position={[-0.38, 0.46, -0.96]} rotation={[-1.18, 0, 0.12]} castShadow>
+                <coneGeometry args={[0.14, 1.05, 6]} />
+                <meshStandardMaterial
+                  ref={setRef('hornMain')}
+                  color={cAccent}
+                  emissive={skin.hornEmissive}
+                  emissiveIntensity={skin.hornEmissiveBase}
+                  flatShading
+                  toneMapped={false}
+                />
+              </mesh>
+              <mesh position={[0.38, 0.46, -0.96]} rotation={[-1.18, 0, -0.12]} castShadow>
+                <coneGeometry args={[0.14, 1.05, 6]} />
+                <meshStandardMaterial
+                  ref={setRef('hornSmall')}
+                  color={cAccent}
+                  emissive={skin.hornEmissive}
+                  emissiveIntensity={skin.hornEmissiveBase}
+                  flatShading
+                  toneMapped={false}
+                />
+              </mesh>
+              <mesh position={[0, 0.34, -1.16]} rotation={[-0.4, 0, 0]} castShadow>
+                <coneGeometry args={[0.13, 0.48, 6]} />
+                <meshStandardMaterial color={cAccent} flatShading />
+              </mesh>
+            </group>
+          )}
+        </group>
+
+        {/* Tail */}
+        <group ref={setRef('tail')} position={[0, isBiped ? 1.38 : 1.34, 1.02]}>
+          <mesh
+            position={[0, -0.08, isBiped || animal === 'stego' ? 0.72 : 0.48]}
+            rotation={[isBiped ? 1.38 : animal === 'wolf' ? 1.2 : 1.15, 0, 0]}
+            castShadow>
+            <coneGeometry
+              args={[
+                isBiped ? 0.34 : animal === 'wolf' ? 0.24 : 0.2,
+                isBiped || animal === 'stego' ? 1.65 : 1.08,
+                6,
+              ]}
+            />
+            <meshStandardMaterial color={animal === 'wolf' ? cBelly : cDark} flatShading />
+          </mesh>
+          {animal === 'stego' && (
+            <>
+              <mesh position={[-0.24, -0.16, 1.15]} rotation={[0, 0, 0.8]}>
+                <coneGeometry args={[0.08, 0.44, 4]} />
+                <meshStandardMaterial ref={setRef('hornMain')} color={cAccent} toneMapped={false} />
+              </mesh>
+              <mesh position={[0.24, -0.16, 1.15]} rotation={[0, 0, -0.8]}>
+                <coneGeometry args={[0.08, 0.44, 4]} />
+                <meshStandardMaterial ref={setRef('hornSmall')} color={cAccent} toneMapped={false} />
+              </mesh>
+            </>
+          )}
+        </group>
+
+        {/* Legs: Bipedal T-Rex (tiny arms + huge dino legs) OR Quadruped (Wolf/Triceratops/Stego/Lion) */}
+        {isBiped ? (
+          <>
+            {/* Iconic tiny T-Rex arms */}
+            <group ref={setRef('legFL')} position={[-0.56, 1.48, -0.68]}>
+              <mesh position={[0, -0.18, -0.12]} rotation={[0.6, 0, 0]}>
+                <boxGeometry args={[0.16, 0.38, 0.16]} />
+                <meshStandardMaterial color={cDark} flatShading />
+              </mesh>
+            </group>
+            <group ref={setRef('legFR')} position={[0.56, 1.48, -0.68]}>
+              <mesh position={[0, -0.18, -0.12]} rotation={[0.6, 0, 0]}>
+                <boxGeometry args={[0.16, 0.38, 0.16]} />
+                <meshStandardMaterial color={cDark} flatShading />
+              </mesh>
+            </group>
+            {/* Powerful bipedal T-Rex hind legs */}
+            <group ref={setRef('legBL')} position={[-0.48, 0.96, 0.12]}>
+              <mesh position={[0, -0.42, 0]} castShadow>
+                <boxGeometry args={[0.42, 0.84, 0.52]} />
+                <meshStandardMaterial color={cBody} flatShading />
+              </mesh>
+              <mesh position={[0, -0.88, -0.12]} castShadow>
+                <boxGeometry args={[0.46, 0.16, 0.64]} />
+                <meshStandardMaterial color={cDark} flatShading />
+              </mesh>
+            </group>
+            <group ref={setRef('legBR')} position={[0.48, 0.96, 0.12]}>
+              <mesh position={[0, -0.42, 0]} castShadow>
+                <boxGeometry args={[0.42, 0.84, 0.52]} />
+                <meshStandardMaterial color={cBody} flatShading />
+              </mesh>
+              <mesh position={[0, -0.88, -0.12]} castShadow>
+                <boxGeometry args={[0.46, 0.16, 0.64]} />
+                <meshStandardMaterial color={cDark} flatShading />
+              </mesh>
+            </group>
+          </>
+        ) : (
+          <>
+            <group ref={setRef('legFL')} position={[-0.4, 0.78, -0.62]}>
+              <RhinoLeg skin={{...skin, body: cBody, dark: cDark}} />
+            </group>
+            <group ref={setRef('legFR')} position={[0.4, 0.78, -0.62]}>
+              <RhinoLeg skin={{...skin, body: cBody, dark: cDark}} />
+            </group>
+            <group ref={setRef('legBL')} position={[-0.4, 0.78, 0.64]}>
+              <RhinoLeg skin={{...skin, body: cBody, dark: cDark}} />
+            </group>
+            <group ref={setRef('legBR')} position={[0.4, 0.78, 0.64]}>
+              <RhinoLeg skin={{...skin, body: cBody, dark: cDark}} />
+            </group>
+          </>
+        )}
+      </group>
+
+      {/* Golden Stampede Aura */}
+      <mesh ref={setRef('aura')} position={[0, 1.35, -0.2]} visible={false}>
+        <icosahedronGeometry args={[1.9, 1]} />
+        <meshBasicMaterial
+          color="#ffcf3d"
+          transparent
+          opacity={0.28}
+          wireframe
+          toneMapped={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
 function RhinoLeg({skin}: {skin: RhinoSkinDef}) {
   const isSpider = skin.id === 'spider';
   return (
@@ -696,7 +1067,7 @@ function RhinoLeg({skin}: {skin: RhinoSkinDef}) {
 /**
  * Low-poly stylized African acacia tree (wide flat-topped canopy + splayed branches).
  */
-export function AcaciaTree({
+export const AcaciaTree = React.memo(function AcaciaTree({
   position,
   scale = 1,
   rotY = 0,
@@ -742,12 +1113,12 @@ export function AcaciaTree({
       </mesh>
     </group>
   );
-}
+});
 
 /**
  * Low-poly cliff / mesa / glacier / neon tower formation flanking the corridor.
  */
-export function RedCliff({
+export const RedCliff = React.memo(function RedCliff({
   position,
   scale = [1, 1, 1],
   rotY = 0,
@@ -792,13 +1163,13 @@ export function RedCliff({
       </mesh>
     </group>
   );
-}
+});
 
 /**
  * Color-coded obstacle / destructible / ramp / fruit meshes.
  * Every prop rests cleanly on Y = 0!
  */
-export function ObstacleMesh({
+export const ObstacleMesh = React.memo(function ObstacleMesh({
   kind,
   world = getWorldById('savanna'),
   scale = 1,
@@ -993,7 +1364,7 @@ export function ObstacleMesh({
           <boxGeometry args={[4.1, 0.26, 0.16]} />
           <meshStandardMaterial color="#dc2626" roughness={0.7} flatShading />
         </mesh>
-        {/* Glowing hanging cyan lanterns on both posts */}
+        {/* Glowing hanging cyan lanterns on both posts (emissive only — no dynamic pointLight stall!) */}
         <mesh position={[-2.25, 2.35, 0.36]}>
           <boxGeometry args={[0.32, 0.42, 0.32]} />
           <meshBasicMaterial color="#67e8f9" toneMapped={false} />
@@ -1002,7 +1373,6 @@ export function ObstacleMesh({
           <boxGeometry args={[0.32, 0.42, 0.32]} />
           <meshBasicMaterial color="#67e8f9" toneMapped={false} />
         </mesh>
-        <pointLight color="#ffaa33" intensity={8} distance={13} decay={1.5} position={[0, 2.5, 0.6]} />
       </group>
     );
   }
@@ -1494,4 +1864,4 @@ export function ObstacleMesh({
       </group>
     </group>
   );
-}
+});

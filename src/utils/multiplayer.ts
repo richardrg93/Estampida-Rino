@@ -1,5 +1,5 @@
 import {createClient, type RealtimeChannel, type SupabaseClient} from '@supabase/supabase-js';
-import type {RhinoSkinId, WorldThemeId} from './shop';
+import type {AnimalId, RhinoSkinId, WorldThemeId} from './shop';
 
 const SUPABASE_URL = 'https://blnrfrgutlgrkuvesjic.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_0i3-1wl_ZGBjGfCmJl89AA_qD9NP_a5';
@@ -127,6 +127,7 @@ export interface RoomMember {
   playerId: string;
   nickname: string;
   skinId: RhinoSkinId;
+  animalId?: AnimalId;
   isHost: boolean;
 }
 
@@ -134,6 +135,7 @@ export interface RivalTelemetry {
   playerId: string;
   nickname: string;
   skinId: RhinoSkinId;
+  animalId?: AnimalId;
   x: number;
   y: number;
   distance: number;
@@ -173,6 +175,7 @@ export class LiveRaceRoom {
   connect(
     myNickname: string,
     mySkinId: RhinoSkinId,
+    myAnimalId: AnimalId,
     cb: LiveRaceCallbacks,
   ): void {
     const sb = getSupabase();
@@ -221,6 +224,7 @@ export class LiveRaceRoom {
             playerId: this.myPlayerId,
             nickname: myNickname,
             skinId: mySkinId,
+            animalId: myAnimalId,
             isHost: this.isHost,
           });
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -229,12 +233,13 @@ export class LiveRaceRoom {
       });
   }
 
-  async updateMyPresence(nickname: string, skinId: RhinoSkinId): Promise<void> {
+  async updateMyPresence(nickname: string, skinId: RhinoSkinId, animalId: AnimalId = 'rhino'): Promise<void> {
     if (!this.channel) return;
     await this.channel.track({
       playerId: this.myPlayerId,
       nickname,
       skinId,
+      animalId,
       isHost: this.isHost,
     });
   }

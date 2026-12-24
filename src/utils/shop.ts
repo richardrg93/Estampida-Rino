@@ -481,8 +481,78 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
   },
 ];
 
+export type AnimalId =
+  | 'rhino'
+  | 'wolf'
+  | 'trex'
+  | 'triceratops'
+  | 'stego'
+  | 'lion';
+
+export interface AnimalDef {
+  readonly id: AnimalId;
+  readonly name: string;
+  readonly subtitle: string;
+  readonly price: number;
+  readonly emoji: string;
+  readonly previewBg: string;
+}
+
+export const ANIMAL_CATALOG: readonly AnimalDef[] = [
+  {
+    id: 'rhino',
+    name: 'Rinoceronte',
+    subtitle: 'El clásico tanque acorazado',
+    price: 0,
+    emoji: '🦏',
+    previewBg: 'linear-gradient(135deg, #64748b 0%, #334155 100%)',
+  },
+  {
+    id: 'wolf',
+    name: 'Lobo Salvaje',
+    subtitle: 'Veloz cazador de la manada ¡GRATIS!',
+    price: 0,
+    emoji: '🐺',
+    previewBg: 'linear-gradient(135deg, #475569 0%, #1e293b 60%, #38bdf8 100%)',
+  },
+  {
+    id: 'trex',
+    name: 'T-Rex',
+    subtitle: 'Rey dinosaurio jurásico ¡GRATIS!',
+    price: 0,
+    emoji: '🦖',
+    previewBg: 'linear-gradient(135deg, #15803d 0%, #14532d 60%, #f59e0b 100%)',
+  },
+  {
+    id: 'triceratops',
+    name: 'Triceratops',
+    subtitle: 'Dinosaurio con 3 cuernos demoledores',
+    price: 35,
+    emoji: '🦕',
+    previewBg: 'linear-gradient(135deg, #0d9488 0%, #115e59 60%, #f97316 100%)',
+  },
+  {
+    id: 'stego',
+    name: 'Estegosaurio',
+    subtitle: 'Dinosaurio con placas y cola con púas',
+    price: 60,
+    emoji: '🦖',
+    previewBg: 'linear-gradient(135deg, #0284c7 0%, #1e3a8a 60%, #4ade80 100%)',
+  },
+  {
+    id: 'lion',
+    name: 'León Real',
+    subtitle: 'Rey melenudo de la sabana',
+    price: 90,
+    emoji: '🦁',
+    previewBg: 'linear-gradient(135deg, #d97706 0%, #92400e 60%, #fde047 100%)',
+  },
+];
+
 export interface PlayerProgress {
   fruits: number;
+  ownedAnimals: AnimalId[];
+  equippedAnimal: AnimalId;
   ownedSkins: RhinoSkinId[];
   equippedSkin: RhinoSkinId;
   ownedWorlds: WorldThemeId[];
@@ -494,6 +564,8 @@ const STORAGE_KEY = 'rhino_stampede_progress_v1';
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   fruits: 0,
+  ownedAnimals: ['rhino', 'wolf', 'trex'],
+  equippedAnimal: 'rhino',
   ownedSkins: ['classic', 'spider'],
   equippedSkin: 'classic',
   ownedWorlds: ['savanna', 'snow'],
@@ -511,11 +583,22 @@ export function loadProgress(): PlayerProgress {
     if (!raw)
       return {
         ...DEFAULT_PROGRESS,
+        ownedAnimals: [...DEFAULT_PROGRESS.ownedAnimals],
         ownedSkins: [...DEFAULT_PROGRESS.ownedSkins],
         ownedWorlds: [...DEFAULT_PROGRESS.ownedWorlds],
         upgrades: {...DEFAULT_PROGRESS.upgrades},
       };
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+    const ownedAnimalSet = new Set<AnimalId>(['rhino', 'wolf', 'trex']);
+    if (Array.isArray(parsed.ownedAnimals)) {
+      for (const a of parsed.ownedAnimals) {
+        if (ANIMAL_CATALOG.some((k) => k.id === a)) ownedAnimalSet.add(a);
+      }
+    }
+    const equippedAnimal: AnimalId =
+      parsed.equippedAnimal && ownedAnimalSet.has(parsed.equippedAnimal)
+        ? parsed.equippedAnimal
+        : 'rhino';
     const ownedSet = new Set<RhinoSkinId>(['classic', 'spider']);
     if (Array.isArray(parsed.ownedSkins)) {
       for (const s of parsed.ownedSkins) {
@@ -540,6 +623,8 @@ export function loadProgress(): PlayerProgress {
       Math.max(0, Math.min(4, Number.isFinite(Number(v)) ? Math.floor(Number(v)) : 0));
     return {
       fruits: Math.max(0, Math.floor(Number(parsed.fruits) || 0)),
+      ownedAnimals: Array.from(ownedAnimalSet),
+      equippedAnimal,
       ownedSkins: Array.from(ownedSet),
       equippedSkin: equipped,
       ownedWorlds: Array.from(ownedWorldSet),
@@ -553,11 +638,16 @@ export function loadProgress(): PlayerProgress {
   } catch {
     return {
       ...DEFAULT_PROGRESS,
+      ownedAnimals: [...DEFAULT_PROGRESS.ownedAnimals],
       ownedSkins: [...DEFAULT_PROGRESS.ownedSkins],
       ownedWorlds: [...DEFAULT_PROGRESS.ownedWorlds],
       upgrades: {...DEFAULT_PROGRESS.upgrades},
     };
   }
+}
+
+export function getAnimalById(id: AnimalId): AnimalDef {
+  return ANIMAL_CATALOG.find((a) => a.id === id) ?? ANIMAL_CATALOG[0];
 }
 
 export function getWorldById(id: WorldThemeId): WorldThemeDef {
