@@ -2248,6 +2248,7 @@ function Scene({
           position={[obs.x, obs.y, obs.z]}>
           <ObstacleMesh
             kind={obs.kind}
+            world={activeWorld}
             scale={obs.scale}
             innerRotY={obs.rotY}
             hasCampfire={obs.hasCampfire}

@@ -217,6 +217,18 @@ export interface WorldThemeDef {
   readonly halo: string;
   readonly mote: string;
   readonly starOpacity: number;
+  // High-contrast world-adaptive hazard colors (always readable on this world's road!)
+  readonly boulderMain: string;
+  readonly boulderAccent: string;
+  readonly boulderEmissive: string;
+  readonly boulderEmissiveInt: number;
+  readonly mudRim: string;
+  readonly mudCenter: string;
+  readonly mudEmissive: string;
+  readonly mudEmissiveInt: number;
+  readonly barricadeFrame: string;
+  readonly barricadeStripe: string;
+  readonly barricadeSpike: string;
 }
 
 export const WORLD_THEMES: readonly WorldThemeDef[] = [
@@ -257,6 +269,17 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
     halo: '#ffd27a',
     mote: '#fff1be',
     starOpacity: 0,
+    boulderMain: '#334155',
+    boulderAccent: '#1e293b',
+    boulderEmissive: '#7f1d1d',
+    boulderEmissiveInt: 0.22,
+    mudRim: '#f97316',
+    mudCenter: '#27140b',
+    mudEmissive: '#9a3412',
+    mudEmissiveInt: 0.35,
+    barricadeFrame: '#1e293b',
+    barricadeStripe: '#f8fafc',
+    barricadeSpike: '#ff2e4c',
   },
   {
     id: 'snow',
@@ -295,6 +318,17 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
     halo: '#bae6fd',
     mote: '#ffffff',
     starOpacity: 0.15,
+    boulderMain: '#1e293b',
+    boulderAccent: '#0f172a',
+    boulderEmissive: '#991b1b',
+    boulderEmissiveInt: 0.25,
+    mudRim: '#ef4444',
+    mudCenter: '#0c4a6e',
+    mudEmissive: '#1e3a8a',
+    mudEmissiveInt: 0.3,
+    barricadeFrame: '#0f172a',
+    barricadeStripe: '#ef4444',
+    barricadeSpike: '#ff1e42',
   },
   {
     id: 'jungle',
@@ -333,6 +367,17 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
     halo: '#86efac',
     mote: '#bef264',
     starOpacity: 0,
+    boulderMain: '#cbd5e1',
+    boulderAccent: '#94a3b8',
+    boulderEmissive: '#7f1d1d',
+    boulderEmissiveInt: 0.18,
+    mudRim: '#fb7185',
+    mudCenter: '#18181b',
+    mudEmissive: '#be123c',
+    mudEmissiveInt: 0.45,
+    barricadeFrame: '#f8fafc',
+    barricadeStripe: '#dc2626',
+    barricadeSpike: '#ff1e42',
   },
   {
     id: 'volcano',
@@ -372,6 +417,17 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
     halo: '#f97316',
     mote: '#ff8a3d',
     starOpacity: 0.35,
+    boulderMain: '#e5e7eb',
+    boulderAccent: '#9ca3af',
+    boulderEmissive: '#ff3b30',
+    boulderEmissiveInt: 0.38,
+    mudRim: '#f8fafc',
+    mudCenter: '#ff4500',
+    mudEmissive: '#ff6b00',
+    mudEmissiveInt: 1.15,
+    barricadeFrame: '#f1f5f9',
+    barricadeStripe: '#ef4444',
+    barricadeSpike: '#ff2e4c',
   },
   {
     id: 'neon',
@@ -411,6 +467,17 @@ export const WORLD_THEMES: readonly WorldThemeDef[] = [
     halo: '#22d3ee',
     mote: '#22d3ee',
     starOpacity: 0.9,
+    boulderMain: '#fb7185',
+    boulderAccent: '#e11d48',
+    boulderEmissive: '#ff1e56',
+    boulderEmissiveInt: 0.65,
+    mudRim: '#f8fafc',
+    mudCenter: '#e11d48',
+    mudEmissive: '#ff1e56',
+    mudEmissiveInt: 1.1,
+    barricadeFrame: '#f8fafc',
+    barricadeStripe: '#ff1e56',
+    barricadeSpike: '#ff2e63',
   },
 ];
 

@@ -236,13 +236,13 @@ function HazardWarningStrip({
   highSpeedRef?: React.MutableRefObject<number>;
   nightFactorRef?: React.MutableRefObject<number>;
 }) {
-  const col = tone === 'crimson' ? '#ff4d3d' : '#ffae24';
+  const col = tone === 'crimson' ? '#ff2e4c' : '#ff4d2e';
   const mat1 = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
         color: col,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.88,
         depthWrite: false,
         toneMapped: false,
       }),
@@ -251,9 +251,9 @@ function HazardWarningStrip({
   const mat2 = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: '#ffe066',
+        color: '#ffffff',
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         depthWrite: false,
         toneMapped: false,
       }),
@@ -272,9 +272,9 @@ function HazardWarningStrip({
     const t = clock.getElapsedTime();
     const hs = highSpeedRef?.current ?? 0.35;
     const nf = nightFactorRef?.current ?? 0;
-    const baseOpacity = Math.min(0.98, 0.42 + hs * 0.44 + nf * 0.28);
-    mat1.opacity = baseOpacity * (0.62 + 0.38 * Math.sin(t * (7 + hs * 5)));
-    mat2.opacity = baseOpacity * (0.62 + 0.38 * Math.sin(t * (7 + hs * 5) - 1.3));
+    const baseOpacity = Math.min(1.0, 0.72 + hs * 0.24 + nf * 0.2);
+    mat1.opacity = baseOpacity * (0.72 + 0.28 * Math.sin(t * (7 + hs * 5)));
+    mat2.opacity = baseOpacity * (0.72 + 0.28 * Math.sin(t * (7 + hs * 5) - 1.3));
     if (groupRef.current) {
       const stretch = 1 + hs * 0.5;
       groupRef.current.scale.set(1, 1, stretch);
@@ -800,6 +800,7 @@ export function RedCliff({
  */
 export function ObstacleMesh({
   kind,
+  world = getWorldById('savanna'),
   scale = 1,
   innerRotY = 0,
   hasCampfire = false,
@@ -808,6 +809,7 @@ export function ObstacleMesh({
   highSpeedRef,
 }: {
   kind: ObstacleKind;
+  world?: WorldThemeDef;
   scale?: number;
   innerRotY?: number;
   hasCampfire?: boolean;
@@ -1039,7 +1041,7 @@ export function ObstacleMesh({
     const r = isGiant ? 1.58 : 1.12;
     return (
       <group scale={[scale, scale, scale]}>
-        {/* High-speed ground warning marker strictly facing approaching rhino (+Z) */}
+        {/* Always-visible danger warning strip ahead (+Z) */}
         <HazardWarningStrip
           width={isGiant ? 2.9 : 2.2}
           zOffset={isGiant ? 1.5 : 1.05}
@@ -1047,6 +1049,11 @@ export function ObstacleMesh({
           highSpeedRef={highSpeedRef}
           nightFactorRef={nightFactorRef}
         />
+        {/* High-contrast glowing danger ring around boulder base (unmissable in dark/night worlds!) */}
+        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[r * 0.96, r * 1.18, 18]} />
+          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.85} toneMapped={false} />
+        </mesh>
         <group rotation={[0, innerRotY, 0]}>
           <mesh
             position={[0, r * 0.72, 0]}
@@ -1056,20 +1063,23 @@ export function ObstacleMesh({
             receiveShadow>
             <dodecahedronGeometry args={[r, 0]} />
             <meshStandardMaterial
-              color={THEME.boulderDark}
-              roughness={0.86}
+              color={world.boulderMain}
+              emissive={world.boulderEmissive}
+              emissiveIntensity={world.boulderEmissiveInt}
+              roughness={0.78}
               flatShading
             />
           </mesh>
-          {/* Darker angular rock shelf for stark hazard contrast */}
           <mesh
             position={[r * 0.42, r * 0.42, r * 0.2]}
             rotation={[0.5, 0.2, 0.4]}
             castShadow>
             <dodecahedronGeometry args={[r * 0.56, 0]} />
             <meshStandardMaterial
-              color={THEME.boulderDeep}
-              roughness={0.9}
+              color={world.boulderAccent}
+              emissive={world.boulderEmissive}
+              emissiveIntensity={world.boulderEmissiveInt * 1.1}
+              roughness={0.82}
               flatShading
             />
           </mesh>
@@ -1081,40 +1091,50 @@ export function ObstacleMesh({
   if (kind === 'mud') {
     return (
       <group scale={[scale, scale, scale]}>
-        {/* High-speed ground warning marker ahead (+Z) of the mud pit */}
+        {/* Always-visible danger warning strip ahead (+Z) */}
         <HazardWarningStrip
           width={3.1}
           zOffset={1.65}
-          tone="amber"
+          tone="crimson"
           highSpeedRef={highSpeedRef}
           nightFactorRef={nightFactorRef}
         />
-        {/* Raised dark earthy mud rim */}
-        <mesh position={[0, 0.05, 0]} scale={[1.15, 1, 0.85]} receiveShadow>
-          <cylinderGeometry args={[2.0, 2.2, 0.12, 10]} />
-          <meshStandardMaterial color={THEME.mudRim} roughness={0.92} flatShading />
+        {/* Bright danger perimeter rim so pit stands out on BOTH dark & bright terrain */}
+        <mesh position={[0, 0.055, 0]} scale={[1.18, 1, 0.88]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.76, 2.08, 18]} />
+          <meshBasicMaterial color={world.mudRim} transparent opacity={0.9} toneMapped={false} />
         </mesh>
-        {/* Glossy deep dark-brown hazard mud center */}
-        <mesh position={[0, 0.09, 0]} scale={[1.08, 1, 0.78]}>
-          <cylinderGeometry args={[1.65, 1.72, 0.08, 10]} />
+        {/* Raised pit rim */}
+        <mesh position={[0, 0.05, 0]} scale={[1.12, 1, 0.82]} receiveShadow>
+          <cylinderGeometry args={[1.92, 2.08, 0.12, 12]} />
           <meshStandardMaterial
-            color={THEME.mudDark}
-            roughness={0.18}
-            metalness={0.12}
+            color={world.mudRim}
+            emissive={world.mudEmissive}
+            emissiveIntensity={world.mudEmissiveInt * 0.6}
+            roughness={0.7}
+            flatShading
           />
         </mesh>
-        {/* Mud bubbles */}
-        <mesh position={[-0.65, 0.14, 0.25]}>
+        {/* World-adaptive hazard center (mud / abyssal ice / glowing lava / neon acid) */}
+        <mesh position={[0, 0.09, 0]} scale={[1.05, 1, 0.76]}>
+          <cylinderGeometry args={[1.65, 1.72, 0.08, 12]} />
+          <meshStandardMaterial
+            color={world.mudCenter}
+            emissive={world.mudEmissive}
+            emissiveIntensity={world.mudEmissiveInt}
+            roughness={0.2}
+            metalness={0.15}
+            toneMapped={false}
+          />
+        </mesh>
+        {/* Contrasting bubbles */}
+        <mesh position={[-0.65, 0.15, 0.25]}>
           <sphereGeometry args={[0.18, 6, 5]} />
-          <meshStandardMaterial color="#3c2416" roughness={0.2} />
+          <meshStandardMaterial color={world.mudRim} emissive={world.mudEmissive} emissiveIntensity={0.6} roughness={0.2} />
         </mesh>
-        <mesh position={[0.72, 0.13, -0.3]}>
+        <mesh position={[0.72, 0.14, -0.3]}>
           <sphereGeometry args={[0.14, 6, 5]} />
-          <meshStandardMaterial color="#3c2416" roughness={0.2} />
-        </mesh>
-        <mesh position={[0.1, 0.13, 0.42]}>
-          <sphereGeometry args={[0.12, 6, 5]} />
-          <meshStandardMaterial color="#4a2c1b" roughness={0.2} />
+          <meshStandardMaterial color={world.mudRim} emissive={world.mudEmissive} emissiveIntensity={0.6} roughness={0.2} />
         </mesh>
       </group>
     );
@@ -1123,51 +1143,74 @@ export function ObstacleMesh({
   if (kind === 'barricade') {
     return (
       <group scale={[scale, scale, scale]}>
-        {/* Dark scorched-timber crossbar frame */}
+        {/* Always-visible ground warning strip ahead of spiked barricade! */}
+        <HazardWarningStrip
+          width={3.0}
+          zOffset={0.95}
+          tone="crimson"
+          highSpeedRef={highSpeedRef}
+          nightFactorRef={nightFactorRef}
+        />
+        {/* World-adaptive high-contrast barricade posts */}
         <mesh position={[-1.25, 0.65, 0]} castShadow>
-          <boxGeometry args={[0.3, 1.3, 0.34]} />
-          <meshStandardMaterial color={THEME.spikeWood} roughness={0.85} flatShading />
+          <boxGeometry args={[0.32, 1.32, 0.36]} />
+          <meshStandardMaterial color={world.barricadeFrame} roughness={0.7} flatShading />
         </mesh>
         <mesh position={[1.25, 0.65, 0]} castShadow>
-          <boxGeometry args={[0.3, 1.3, 0.34]} />
-          <meshStandardMaterial color={THEME.spikeWood} roughness={0.85} flatShading />
+          <boxGeometry args={[0.32, 1.32, 0.36]} />
+          <meshStandardMaterial color={world.barricadeFrame} roughness={0.7} flatShading />
         </mesh>
+        {/* High-contrast alternating danger crossbars */}
         <mesh position={[0, 0.52, 0]} castShadow>
-          <boxGeometry args={[3.0, 0.34, 0.28]} />
-          <meshStandardMaterial color={THEME.spikeWood} roughness={0.8} flatShading />
+          <boxGeometry args={[3.04, 0.34, 0.28]} />
+          <meshStandardMaterial color={world.barricadeFrame} roughness={0.65} flatShading />
         </mesh>
-        <mesh position={[0, 0.92, 0]} castShadow>
-          <boxGeometry args={[3.0, 0.26, 0.26]} />
-          <meshStandardMaterial color="#382d30" roughness={0.78} flatShading />
+        <mesh position={[0, 0.94, 0]} castShadow>
+          <boxGeometry args={[3.04, 0.28, 0.28]} />
+          <meshStandardMaterial
+            color={world.barricadeStripe}
+            emissive={world.barricadeStripe === '#f8fafc' ? '#94a3b8' : '#b91c1c'}
+            emissiveIntensity={0.35}
+            roughness={0.55}
+            flatShading
+          />
         </mesh>
-        {/* Sharp iron spikes with dark crimson warning tips */}
+        {/* Bright glowing crimson danger spikes (unmissable in every world!) */}
         {[-1.05, -0.52, 0, 0.52, 1.05].map((sx) => (
-          <group key={sx} position={[sx, 1.08, 0]}>
+          <group key={sx} position={[sx, 1.1, 0]}>
             <mesh position={[0, 0.28, 0]} castShadow>
-              <coneGeometry args={[0.13, 0.62, 4]} />
-              <meshStandardMaterial color="#25282c" roughness={0.45} metalness={0.5} flatShading />
+              <coneGeometry args={[0.14, 0.64, 4]} />
+              <meshStandardMaterial color="#e2e8f0" roughness={0.3} metalness={0.5} flatShading />
             </mesh>
-            <mesh position={[0, 0.48, 0]}>
-              <coneGeometry args={[0.08, 0.26, 4]} />
+            <mesh position={[0, 0.5, 0]}>
+              <coneGeometry args={[0.1, 0.32, 4]} />
               <meshStandardMaterial
-                color={THEME.spikeTip}
-                emissive="#7a1515"
-                emissiveIntensity={0.4}
-                roughness={0.4}
+                color={world.barricadeSpike}
+                emissive="#ff1e42"
+                emissiveIntensity={1.25}
+                roughness={0.3}
                 flatShading
+                toneMapped={false}
               />
             </mesh>
           </group>
         ))}
-        {/* Forward spikes facing approaching rhino (+Z) */}
+        {/* Forward glowing warning spikes facing approaching rhino (+Z) */}
         {[-0.85, 0, 0.85].map((sx) => (
           <mesh
             key={`f-${sx}`}
-            position={[sx, 0.55, 0.44]}
+            position={[sx, 0.55, 0.45]}
             rotation={[Math.PI / 2, 0, 0]}
             castShadow>
-            <coneGeometry args={[0.11, 0.66, 4]} />
-            <meshStandardMaterial color={THEME.spikeTip} roughness={0.45} flatShading />
+            <coneGeometry args={[0.12, 0.68, 4]} />
+            <meshStandardMaterial
+              color={world.barricadeSpike}
+              emissive="#ff1e42"
+              emissiveIntensity={1.1}
+              roughness={0.3}
+              flatShading
+              toneMapped={false}
+            />
           </mesh>
         ))}
       </group>
