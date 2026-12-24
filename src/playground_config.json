@@ -4,9 +4,9 @@
       "name": "startingLives",
       "type": "number",
       "label": "Starting Hearts",
-      "default": 3,
+      "default": 5,
       "min": 1,
-      "max": 5,
+      "max": 8,
       "step": 1
     },
     {
@@ -74,7 +74,7 @@
     }
   ],
   "values": {
-    "startingLives": 3,
+    "startingLives": 5,
     "baseSpeed": 20,
     "maxSpeed": 38,
     "lateralSpeed": 18.5,

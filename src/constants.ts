@@ -179,12 +179,12 @@ export const CONFIG = {
 
   // --- Rules ---
   startingLives: {
-    value: 3,
+    value: 5,
     type: 'number',
     label: 'Starting Hearts',
     group: 'Rules',
     min: 1,
-    max: 5,
+    max: 8,
     step: 1,
   },
   baseSpeed: {
