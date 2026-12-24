@@ -333,13 +333,13 @@ function getDebrisColors(kind: ObstacleKind): string[] {
   switch (kind) {
     case 'crate':
     case 'fence':
-      return ['#d18a3f', '#f0b662', '#a86327'];
+      return ['#5c3317', '#dc2626', '#f8fafc'];
     case 'campGate':
-      return ['#d18a3f', '#ffd23f', '#ff7b29', '#a86327'];
+      return ['#5c3317', '#ef4444', '#38bdf8', '#f8fafc'];
     case 'tent':
-      return ['#f1d299', '#d46a2c', '#ff9d2e'];
+      return ['#f1f5f9', '#dc2626', '#ef4444'];
     case 'sandstone':
-      return ['#ebb845', '#fff099', '#c48625'];
+      return ['#0d9488', '#2dd4bf', '#67e8f9'];
     case 'boulder':
     case 'boulderGiant':
       return ['#4c525c', '#353940', '#69707a'];
@@ -348,13 +348,13 @@ function getDebrisColors(kind: ObstacleKind): string[] {
     case 'mud':
       return ['#3d2518', '#2c1a11', '#5c3823'];
     case 'fruit':
-      return ['#ffcf3d', '#fff199', '#3fa34d'];
+      return ['#d946ef', '#f0abfc', '#4ade80'];
     case 'heartPickup':
       return ['#ef4444', '#fda4af', '#fff1f2'];
     case 'magnetPickup':
       return ['#06b6d4', '#67e8f9', '#f8fafc'];
     case 'explorer':
-      return ['#f3e1b8', '#ef4444', '#fde047'];
+      return ['#15803d', '#ef4444', '#4ade80'];
     default:
       return ['#d18a3f', '#f0b662'];
   }
@@ -1479,7 +1479,7 @@ function Scene({
             }
             s.shakeTime = Math.max(s.shakeTime, 0.16);
             s.shakeAmp = Math.max(s.shakeAmp, 0.24);
-            spawnDust(obs.x, 0.8, obs.z, 12, '#fde047', 1.35, 1.1);
+            spawnDust(obs.x, 0.8, obs.z, 12, '#4ade80', 1.35, 1.1);
             spawnDebris(obs.x, 1.4, obs.z, 'explorer', 10, 1.0);
             gameAudio.playRetroJump();
             gameAudio.playCoinPickup();
@@ -1500,7 +1500,7 @@ function Scene({
             onEarnFruits(1);
             s.fury = Math.min(100, s.fury + fruitFuryGain);
             s.comboTimer = getConfig('comboWindow');
-            spawnDust(obs.x, 1.2, obs.z, 12, '#ffdf6b', 1.3, 1.1);
+            spawnDust(obs.x, 1.2, obs.z, 12, '#f0abfc', 1.3, 1.1);
             spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
             gameAudio.playCoinPickup();
             haptics.pickup();

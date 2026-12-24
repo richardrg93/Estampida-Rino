@@ -963,9 +963,9 @@ export default function App() {
 
             {/* Compact Color Legend & Dual-Input Hint (hidden on ultra-short landscape) */}
             <div className="w-full grid grid-cols-2 gap-2 text-[11px] font-bold [@media(max-height:450px)]:hidden">
-              <div className="rounded-lg bg-amber-900/50 border border-amber-500/50 p-2 text-amber-200 text-center">
-                <div className="text-amber-300 font-black">CÁLIDOS = ROMPER</div>
-                <div>Cajas · Carpas · Bloques</div>
+              <div className="rounded-lg bg-teal-950/75 border border-teal-400/60 p-2 text-teal-100 text-center">
+                <div className="text-teal-300 font-black">ROMPER / EMBESTIR</div>
+                <div>Cajas · Carpas · Exploradores</div>
               </div>
               <div className="rounded-lg bg-zinc-900/75 border border-red-400/50 p-2 text-red-100 text-center">
                 <div className="text-red-300 font-black">OSCUROS = ESQUIVAR</div>
@@ -1182,10 +1182,10 @@ export default function App() {
               CÓMO JUGAR
             </h2>
             <div className="w-full space-y-2 text-xs sm:text-sm text-amber-50">
-              <div className="rounded-xl bg-amber-900/50 border border-amber-500/50 p-2.5">
-                <strong className="text-amber-300">ROMPER Y EMBESTIR:</strong>{' '}
-                Cajas, cercas, carpas, bloques amarillos y{' '}
-                <strong className="text-yellow-200">exploradores de safari</strong>{' '}
+              <div className="rounded-xl bg-teal-950/70 border border-teal-400/60 p-2.5">
+                <strong className="text-teal-300">ROMPER Y EMBESTIR:</strong>{' '}
+                Cajas oscuras, cercas rojo/blanco, carpas, bloques turquesa y{' '}
+                <strong className="text-emerald-300">exploradores de safari</strong>{' '}
                 (¡salen volando y sueltan +2 frutas!) suben tu Combo y Furia.
               </div>
               <div className="rounded-xl bg-zinc-900/80 border border-red-400/50 p-2.5">
@@ -1193,9 +1193,9 @@ export default function App() {
                 Rocas de granito, charcos de lodo y barreras con púas quitan 1
                 Corazón y reinician el combo. ¡Usa las rampas para volar alto!
               </div>
-              <div className="rounded-xl bg-yellow-900/50 border border-yellow-300/60 p-2.5">
-                <strong className="text-yellow-300">POWER-UPS Y ESTAMPIDA:</strong>{' '}
-                Frutas doradas (+20% Furia),{' '}
+              <div className="rounded-xl bg-fuchsia-950/60 border border-fuchsia-400/60 p-2.5">
+                <strong className="text-fuchsia-300">POWER-UPS Y ESTAMPIDA:</strong>{' '}
+                Frutas magenta (+20% Furia),{' '}
                 <strong className="text-rose-300">Corazones rubí</strong> (+1 vida) e{' '}
                 <strong className="text-cyan-300">Imán</strong> (atrae frutas 8s). Al 100% de
                 Furia desatas 5s de Estampida invencible.

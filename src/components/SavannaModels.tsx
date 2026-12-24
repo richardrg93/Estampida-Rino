@@ -869,7 +869,7 @@ export function ObstacleMesh({
         {/* Smaller crate stacked on top */}
         <mesh position={[0.08, 1.72, -0.05]} rotation={[0, 0.28, 0]} castShadow>
           <boxGeometry args={[0.88, 0.84, 0.88]} />
-          <meshStandardMaterial color="#e09a42" roughness={0.76} flatShading />
+          <meshStandardMaterial color="#7c3f1d" roughness={0.76} flatShading />
         </mesh>
       </group>
     );
@@ -891,14 +891,14 @@ export function ObstacleMesh({
           <boxGeometry args={[0.28, 1.44, 0.28]} />
           <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
         </mesh>
-        {/* Warm bright ochre cross-rails */}
+        {/* High-contrast white cross-rails */}
         <mesh position={[0, 0.5, 0.08]} castShadow>
           <boxGeometry args={[3.4, 0.22, 0.14]} />
-          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+          <meshStandardMaterial color="#f8fafc" roughness={0.7} flatShading />
         </mesh>
         <mesh position={[0, 1.04, 0.08]} castShadow>
           <boxGeometry args={[3.4, 0.22, 0.14]} />
-          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+          <meshStandardMaterial color="#dc2626" roughness={0.7} flatShading />
         </mesh>
       </group>
     );
@@ -935,7 +935,7 @@ export function ObstacleMesh({
         </mesh>
         <mesh position={[0.24, 2.15, 0]}>
           <boxGeometry args={[0.48, 0.24, 0.05]} />
-          <meshStandardMaterial color="#ff9d2e" roughness={0.6} />
+          <meshStandardMaterial color="#ef4444" roughness={0.5} />
         </mesh>
         {/* Glowing campfire beside the tent */}
         {hasCampfire && (
@@ -965,13 +965,13 @@ export function ObstacleMesh({
           <boxGeometry args={[5.2, 0.52, 0.42]} />
           <meshStandardMaterial color={THEME.crateWood} roughness={0.78} flatShading />
         </mesh>
-        {/* Bright golden bunting pennant flags signaling SMASH GAUNTLET */}
+        {/* High-contrast crimson & cyan bunting pennant flags signaling SMASH GAUNTLET */}
         {[-1.5, -0.75, 0, 0.75, 1.5].map((px, idx) => (
           <mesh key={px} position={[px, 2.66, 0.22]} rotation={[0, 0, Math.PI]}>
             <coneGeometry args={[0.26, 0.5, 3]} />
             <meshStandardMaterial
-              color={idx % 2 === 0 ? '#ffd23f' : '#ff7b29'}
-              emissive={idx % 2 === 0 ? '#ffaa00' : '#ff5500'}
+              color={idx % 2 === 0 ? '#ef4444' : '#38bdf8'}
+              emissive={idx % 2 === 0 ? '#dc2626' : '#0284c7'}
               emissiveIntensity={0.45}
               flatShading
               toneMapped={false}
@@ -981,24 +981,24 @@ export function ObstacleMesh({
         {/* Breakable wooden gate cross-planks */}
         <mesh position={[-0.95, 1.1, 0]} rotation={[0, 0, 0.08]} castShadow>
           <boxGeometry args={[1.85, 0.92, 0.22]} />
-          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+          <meshStandardMaterial color="#f8fafc" roughness={0.7} flatShading />
         </mesh>
         <mesh position={[0.95, 1.1, 0]} rotation={[0, 0, -0.08]} castShadow>
           <boxGeometry args={[1.85, 0.92, 0.22]} />
-          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+          <meshStandardMaterial color="#f8fafc" roughness={0.7} flatShading />
         </mesh>
         <mesh position={[0, 0.55, 0.14]} castShadow>
           <boxGeometry args={[4.1, 0.26, 0.16]} />
-          <meshStandardMaterial color={THEME.crateWood} roughness={0.76} flatShading />
+          <meshStandardMaterial color="#dc2626" roughness={0.7} flatShading />
         </mesh>
-        {/* Glowing hanging amber lanterns on both posts */}
+        {/* Glowing hanging cyan lanterns on both posts */}
         <mesh position={[-2.25, 2.35, 0.36]}>
           <boxGeometry args={[0.32, 0.42, 0.32]} />
-          <meshBasicMaterial color="#ffe47a" toneMapped={false} />
+          <meshBasicMaterial color="#67e8f9" toneMapped={false} />
         </mesh>
         <mesh position={[2.25, 2.35, 0.36]}>
           <boxGeometry args={[0.32, 0.42, 0.32]} />
-          <meshBasicMaterial color="#ffe47a" toneMapped={false} />
+          <meshBasicMaterial color="#67e8f9" toneMapped={false} />
         </mesh>
         <pointLight color="#ffaa33" intensity={8} distance={13} decay={1.5} position={[0, 2.5, 0.6]} />
       </group>
@@ -1024,11 +1024,11 @@ export function ObstacleMesh({
         </mesh>
         <mesh position={[0.35, 1.25, 0.74]} rotation={[0, 0, -0.5]}>
           <boxGeometry args={[0.1, 0.75, 0.05]} />
-          <meshStandardMaterial color="#fff3a8" roughness={0.6} />
+          <meshStandardMaterial color="#67e8f9" emissive="#22d3ee" emissiveIntensity={0.7} roughness={0.4} />
         </mesh>
         <mesh position={[0, 1.72, 0]}>
           <boxGeometry args={[1.4, 0.16, 1.22]} />
-          <meshStandardMaterial color="#f5ce63" roughness={0.74} flatShading />
+          <meshStandardMaterial color="#2dd4bf" roughness={0.7} flatShading />
         </mesh>
       </group>
     );
@@ -1189,19 +1189,19 @@ export function ObstacleMesh({
         {/* Solid support struts under the tall (-Z) lip */}
         <mesh position={[-1.08, 0.42, -1.25]} castShadow>
           <boxGeometry args={[0.24, 0.86, 0.34]} />
-          <meshStandardMaterial color="#a66424" roughness={0.84} flatShading />
+          <meshStandardMaterial color="#1e3a8a" roughness={0.84} flatShading />
         </mesh>
         <mesh position={[1.08, 0.42, -1.25]} castShadow>
           <boxGeometry args={[0.24, 0.86, 0.34]} />
-          <meshStandardMaterial color="#a66424" roughness={0.84} flatShading />
+          <meshStandardMaterial color="#1e3a8a" roughness={0.84} flatShading />
         </mesh>
-        {/* Glowing golden chevron stripes guiding the eye */}
+        {/* High-contrast glowing lime/cyan chevron stripes guiding the eye */}
         <mesh position={[0, 0.6, 0.6]} rotation={[-Math.PI / 2 + 0.32, 0, 0]}>
           <planeGeometry args={[1.9, 0.36]} />
           <meshStandardMaterial
             color={THEME.rampArrow}
-            emissive="#ffbb22"
-            emissiveIntensity={0.7}
+            emissive="#22c55e"
+            emissiveIntensity={0.85}
             toneMapped={false}
           />
         </mesh>
@@ -1209,17 +1209,17 @@ export function ObstacleMesh({
           <planeGeometry args={[1.9, 0.36]} />
           <meshStandardMaterial
             color={THEME.rampArrow}
-            emissive="#ffbb22"
-            emissiveIntensity={0.9}
+            emissive="#22c55e"
+            emissiveIntensity={1.0}
             toneMapped={false}
           />
         </mesh>
         <mesh position={[0, 1.15, -1.05]} rotation={[-Math.PI / 2 + 0.32, 0, 0]}>
           <planeGeometry args={[1.9, 0.32]} />
           <meshStandardMaterial
-            color="#fff099"
-            emissive="#ffbb22"
-            emissiveIntensity={1.15}
+            color="#67e8f9"
+            emissive="#22d3ee"
+            emissiveIntensity={1.25}
             toneMapped={false}
           />
         </mesh>
@@ -1228,79 +1228,79 @@ export function ObstacleMesh({
   }
 
   if (kind === 'explorer') {
-    // Comedic low-poly Safari Explorer (pith hat, khaki vest, camera, backpack, waving arms!)
+    // High-contrast Safari Explorer (forest green vest, crisp white sleeves, navy pants, teal hat + red band!)
     return (
-      <group scale={[scale * 1.15, scale * 1.15, scale * 1.15]}>
-        {/* Legs + boots */}
+      <group scale={[scale * 1.18, scale * 1.18, scale * 1.18]}>
+        {/* Dark navy legs + boots */}
         <mesh ref={expLeftLeg} position={[-0.17, 0.36, 0]} castShadow>
           <boxGeometry args={[0.2, 0.68, 0.22]} />
-          <meshStandardMaterial color="#8c6d46" roughness={0.85} flatShading />
+          <meshStandardMaterial color="#1e3a8a" roughness={0.8} flatShading />
         </mesh>
         <mesh ref={expRightLeg} position={[0.17, 0.36, 0]} castShadow>
           <boxGeometry args={[0.2, 0.68, 0.22]} />
-          <meshStandardMaterial color="#8c6d46" roughness={0.85} flatShading />
+          <meshStandardMaterial color="#1e3a8a" roughness={0.8} flatShading />
         </mesh>
-        {/* Khaki explorer torso / vest */}
+        {/* Forest green explorer torso / vest */}
         <mesh position={[0, 1.02, 0]} castShadow>
-          <boxGeometry args={[0.62, 0.72, 0.36]} />
-          <meshStandardMaterial color="#d4b475" roughness={0.82} flatShading />
+          <boxGeometry args={[0.64, 0.74, 0.38]} />
+          <meshStandardMaterial color="#15803d" roughness={0.75} flatShading />
         </mesh>
-        {/* Red bandana around neck */}
-        <mesh position={[0, 1.37, 0.04]}>
-          <boxGeometry args={[0.42, 0.12, 0.32]} />
-          <meshStandardMaterial color="#ef4444" roughness={0.7} flatShading />
+        {/* Bright red bandana around neck */}
+        <mesh position={[0, 1.38, 0.04]}>
+          <boxGeometry args={[0.44, 0.13, 0.34]} />
+          <meshStandardMaterial color="#ef4444" roughness={0.6} flatShading />
         </mesh>
         {/* Camera hanging on chest */}
-        <mesh position={[0, 1.06, 0.22]}>
+        <mesh position={[0, 1.06, 0.23]}>
           <boxGeometry args={[0.26, 0.18, 0.12]} />
-          <meshStandardMaterial color="#1f2937" roughness={0.4} />
+          <meshStandardMaterial color="#111827" roughness={0.35} />
         </mesh>
-        <mesh position={[0, 1.06, 0.29]} rotation={[Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 1.06, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.06, 0.06, 0.08, 8]} />
-          <meshStandardMaterial color="#94a3b8" metalness={0.7} roughness={0.25} />
+          <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
         </mesh>
-        {/* Explorer backpack */}
-        <mesh position={[0, 1.04, -0.26]} castShadow>
-          <boxGeometry args={[0.48, 0.54, 0.22]} />
-          <meshStandardMaterial color="#78512c" roughness={0.88} flatShading />
+        {/* Vibrant cobalt-blue explorer backpack */}
+        <mesh position={[0, 1.04, -0.27]} castShadow>
+          <boxGeometry args={[0.5, 0.56, 0.24]} />
+          <meshStandardMaterial color="#0284c7" roughness={0.75} flatShading />
         </mesh>
-        {/* Waving arms (raised in cartoon panic!) */}
-        <mesh ref={expLeftArm} position={[-0.4, 1.24, 0]} castShadow>
-          <boxGeometry args={[0.18, 0.58, 0.18]} />
-          <meshStandardMaterial color="#e0c389" roughness={0.82} flatShading />
+        {/* Crisp white waving arms (high contrast on savanna & dark worlds!) */}
+        <mesh ref={expLeftArm} position={[-0.41, 1.24, 0]} castShadow>
+          <boxGeometry args={[0.19, 0.58, 0.19]} />
+          <meshStandardMaterial color="#f8fafc" roughness={0.75} flatShading />
         </mesh>
-        <mesh ref={expRightArm} position={[0.4, 1.24, 0]} castShadow>
-          <boxGeometry args={[0.18, 0.58, 0.18]} />
-          <meshStandardMaterial color="#e0c389" roughness={0.82} flatShading />
+        <mesh ref={expRightArm} position={[0.41, 1.24, 0]} castShadow>
+          <boxGeometry args={[0.19, 0.58, 0.19]} />
+          <meshStandardMaterial color="#f8fafc" roughness={0.75} flatShading />
         </mesh>
         {/* Head */}
         <mesh position={[0, 1.64, 0]} castShadow>
           <boxGeometry args={[0.46, 0.44, 0.44]} />
-          <meshStandardMaterial color="#f5cba7" roughness={0.75} flatShading />
+          <meshStandardMaterial color="#f1b58d" roughness={0.75} flatShading />
         </mesh>
         {/* Safari sunglasses */}
         <mesh position={[0, 1.66, 0.23]}>
           <boxGeometry args={[0.38, 0.12, 0.05]} />
-          <meshStandardMaterial color="#111827" roughness={0.2} metalness={0.5} />
+          <meshStandardMaterial color="#0f172a" roughness={0.2} metalness={0.5} />
         </mesh>
-        {/* Iconic wide-brimmed safari pith helmet */}
+        {/* High-contrast deep-teal safari helmet + bright red ribbon */}
         <mesh position={[0, 1.9, 0]} castShadow>
-          <cylinderGeometry args={[0.44, 0.48, 0.08, 8]} />
-          <meshStandardMaterial color="#f3e1b8" roughness={0.8} flatShading />
+          <cylinderGeometry args={[0.46, 0.5, 0.09, 8]} />
+          <meshStandardMaterial color="#0f766e" roughness={0.75} flatShading />
         </mesh>
         <mesh position={[0, 2.02, 0]} castShadow>
-          <cylinderGeometry args={[0.24, 0.34, 0.24, 8]} />
-          <meshStandardMaterial color="#ead39c" roughness={0.8} flatShading />
+          <cylinderGeometry args={[0.25, 0.35, 0.24, 8]} />
+          <meshStandardMaterial color="#115e59" roughness={0.75} flatShading />
         </mesh>
-        {/* Hat brown ribbon */}
+        {/* Bright crimson hat band */}
         <mesh position={[0, 1.95, 0]}>
-          <cylinderGeometry args={[0.345, 0.345, 0.06, 8]} />
-          <meshStandardMaterial color="#7c4a21" roughness={0.85} />
+          <cylinderGeometry args={[0.355, 0.355, 0.07, 8]} />
+          <meshStandardMaterial color="#ef4444" roughness={0.6} />
         </mesh>
-        {/* Subtle glowing yellow cartoon ring under feet so player spots them easily */}
+        {/* Glowing neon-lime ring under feet (zero yellow/cream camouflage!) */}
         <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.55, 0.72, 16]} />
-          <meshBasicMaterial color="#fde047" transparent opacity={0.65} toneMapped={false} />
+          <ringGeometry args={[0.56, 0.76, 16]} />
+          <meshBasicMaterial color="#4ade80" transparent opacity={0.8} toneMapped={false} />
         </mesh>
       </group>
     );
@@ -1418,35 +1418,35 @@ export function ObstacleMesh({
     );
   }
 
-  // kind === 'fruit': glowing floating golden savanna fruit!
+  // kind === 'fruit': high-contrast glowing magenta-berry savanna fruit!
   return (
     <group>
       <group ref={fruitRef} position={[0, 1.25, 0]}>
         <mesh castShadow>
-          <octahedronGeometry args={[0.58, 1]} />
+          <octahedronGeometry args={[0.62, 1]} />
           <meshStandardMaterial
             color={THEME.fruitGold}
-            emissive="#ffaa00"
-            emissiveIntensity={1.65}
-            roughness={0.25}
-            metalness={0.35}
+            emissive="#c026d3"
+            emissiveIntensity={1.55}
+            roughness={0.22}
+            metalness={0.3}
             flatShading
             toneMapped={false}
           />
         </mesh>
-        {/* Emerald leaf crown */}
-        <mesh position={[0, 0.56, 0]} rotation={[0.25, 0.4, 0.4]}>
-          <boxGeometry args={[0.42, 0.14, 0.18]} />
-          <meshStandardMaterial color={THEME.fruitLeaf} roughness={0.6} flatShading />
+        {/* Bright lime leaf crown */}
+        <mesh position={[0, 0.58, 0]} rotation={[0.25, 0.4, 0.4]}>
+          <boxGeometry args={[0.44, 0.14, 0.18]} />
+          <meshStandardMaterial color={THEME.fruitLeaf} roughness={0.55} flatShading />
         </mesh>
-        <mesh position={[0.14, 0.54, 0.08]} rotation={[-0.25, 1.2, -0.4]}>
-          <boxGeometry args={[0.36, 0.12, 0.16]} />
-          <meshStandardMaterial color="#59c95f" roughness={0.6} flatShading />
+        <mesh position={[0.14, 0.56, 0.08]} rotation={[-0.25, 1.2, -0.4]}>
+          <boxGeometry args={[0.38, 0.12, 0.16]} />
+          <meshStandardMaterial color="#86efac" roughness={0.55} flatShading />
         </mesh>
-        {/* Pulsing golden aura ring */}
+        {/* Pulsing lilac-magenta aura ring (pops cleanly against sand AND snow!) */}
         <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.82, 0.06, 6, 16]} />
-          <meshBasicMaterial color="#ffe57a" toneMapped={false} />
+          <torusGeometry args={[0.86, 0.07, 6, 16]} />
+          <meshBasicMaterial color="#f0abfc" toneMapped={false} />
         </mesh>
       </group>
     </group>
