@@ -1,6 +1,7 @@
 // tslint:disable
 /* eslint-disable */
 import {
+  Download,
   Info,
   Magnet,
   Play,
@@ -27,6 +28,14 @@ import {
 import type {FloatingPopup, RunnerHudSnapshot} from './types';
 import BackgroundMusic from './utils/BackgroundMusic';
 import {haptics} from './utils/haptics';
+import {
+  checkForAppUpdate,
+  getInstalledVersion,
+  startApkUpdate,
+  subscribeUpdateStatus,
+  type UpdateCheckResult,
+  type UpdateDownloadStatus,
+} from './utils/updater';
 import {
   gameAudio,
   GameState,
@@ -121,6 +130,15 @@ export default function App() {
   const [musicMuted, setMusicMuted] = useState(false);
   const [assistOn, setAssistOn] = useState(false);
   const [hapticsOn, setHapticsOn] = useState(() => haptics.isEnabled());
+  const [installedVer] = useState(() => getInstalledVersion());
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState('');
+  const [downloadStatus, setDownloadStatus] = useState<UpdateDownloadStatus>({
+    status: 'idle',
+    progress: 0,
+    message: '',
+  });
   const [graphicsQuality, setGraphicsQuality] = useState<'high' | 'low'>(() => {
     try {
       const saved = localStorage.getItem('rhino_stampede_quality');
@@ -334,6 +352,43 @@ export default function App() {
     });
     gameAudio.playCrispClick();
   }, []);
+
+  const handleCheckUpdates = useCallback(async (silent = false) => {
+    setUpdateChecking(true);
+    if (!silent) setUpdateNotice('Buscando actualización...');
+    try {
+      const res = await checkForAppUpdate();
+      setUpdateInfo(res);
+      if (!silent) {
+        setUpdateNotice(
+          res.hasUpdate
+            ? `¡Nueva versión v${res.latestVersion} lista!`
+            : `Ya tienes la última versión (v${res.currentVersion})`,
+        );
+      }
+    } catch {
+      if (!silent) {
+        setUpdateNotice('Sin conexión para buscar actualizaciones');
+      }
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const handleInstallUpdate = useCallback(() => {
+    if (!updateInfo?.apkUrl) return;
+    gameAudio.playConfirmSelect();
+    setDownloadStatus({status: 'downloading', progress: 0, message: 'Iniciando descarga...'});
+    startApkUpdate(updateInfo.apkUrl);
+  }, [updateInfo]);
+
+  // Auto-check GitHub Releases silently on launch & subscribe to native APK downloader progress
+  useEffect(() => {
+    void handleCheckUpdates(true);
+    return subscribeUpdateStatus((detail) => {
+      setDownloadStatus(detail);
+    });
+  }, [handleCheckUpdates]);
 
   // Native Android Back button integration (dispatched by MainActivity.java)
   useEffect(() => {
@@ -720,10 +775,47 @@ export default function App() {
               </button>
             </div>
 
+            {/* In-app Update Banner (appears automatically when a newer GitHub Release exists) */}
+            {updateInfo?.hasUpdate && (
+              <div className="w-full rounded-xl bg-emerald-950/90 border border-emerald-400/70 p-2.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-emerald-200">
+                    Nueva versión v{updateInfo.latestVersion} disponible
+                  </span>
+                  <button
+                    type="button"
+                    disabled={downloadStatus.status === 'downloading'}
+                    onClick={handleInstallUpdate}
+                    className="px-3 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0">
+                    <Download size={13} />
+                    {downloadStatus.status === 'downloading'
+                      ? `${downloadStatus.progress}%`
+                      : 'Actualizar'}
+                  </button>
+                </div>
+                {downloadStatus.status === 'downloading' && (
+                  <div className="w-full h-1.5 rounded-full bg-emerald-900 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-300 transition-all duration-100"
+                      style={{width: `${Math.max(5, downloadStatus.progress)}%`}}
+                    />
+                  </div>
+                )}
+                {downloadStatus.message && downloadStatus.status !== 'idle' && (
+                  <div className="text-[11px] font-bold text-emerald-100/90">
+                    {downloadStatus.message}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="text-[11px] text-amber-200/80 text-center font-bold [@media(max-height:450px)]:hidden">
               {isMobile
                 ? 'Arrastra a la izquierda para girar · Botones Saltar y Estampida a la derecha'
                 : 'A/D o Flechas girar · Espacio/↑ saltar · Shift/E Estampida · M silenciar'}
+              <span className="block text-[10px] text-amber-300/60 mt-0.5">
+                v{installedVer.name}
+              </span>
             </div>
           </div>
         </MenuOverlay>
@@ -820,6 +912,39 @@ export default function App() {
                 Cómo jugar
               </button>
             </div>
+
+            {/* Manual Check / Install Update Button inside Pause Menu */}
+            <button
+              type="button"
+              disabled={updateChecking || downloadStatus.status === 'downloading'}
+              onClick={() => {
+                if (updateInfo?.hasUpdate) {
+                  handleInstallUpdate();
+                } else {
+                  void handleCheckUpdates(false);
+                }
+              }}
+              className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                updateInfo?.hasUpdate
+                  ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-emerald-100'
+                  : 'bg-[#3f2010] hover:bg-[#572d17] text-amber-200 border-amber-500/50'
+              }`}>
+              <Download size={15} />
+              {downloadStatus.status === 'downloading'
+                ? `Descargando actualización (${downloadStatus.progress}%)...`
+                : updateInfo?.hasUpdate
+                  ? `Actualizar a v${updateInfo.latestVersion}`
+                  : updateChecking
+                    ? 'Buscando...'
+                    : `Buscar actualización (v${installedVer.name})`}
+            </button>
+            {(updateNotice || (downloadStatus.status !== 'idle' && downloadStatus.message)) && (
+              <div className="text-[11px] font-bold text-amber-200/90 text-center">
+                {downloadStatus.status !== 'idle' && downloadStatus.message
+                  ? downloadStatus.message
+                  : updateNotice}
+              </div>
+            )}
           </div>
         </MenuOverlay>
       )}
