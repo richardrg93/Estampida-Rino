@@ -1454,6 +1454,7 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
   if (kind === 'boulder' || kind === 'boulderGiant') {
     const isGiant = kind === 'boulderGiant';
     const r = isGiant ? 1.58 : 1.12;
+    const wid = world.id;
     return (
       <group scale={[scale, scale, scale]}>
         {/* Always-visible danger warning strip ahead (+Z) */}
@@ -1464,41 +1465,132 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
           highSpeedRef={highSpeedRef}
           nightFactorRef={nightFactorRef}
         />
-        {/* High-contrast glowing danger ring around boulder base (unmissable in dark/night worlds!) */}
+        {/* High-contrast glowing danger ring around base (unmissable in every world!) */}
         <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[r * 0.96, r * 1.18, 18]} />
-          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.85} toneMapped={false} />
+          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.88} toneMapped={false} />
         </mesh>
-        <group rotation={[0, innerRotY, 0]}>
-          <mesh
-            position={[0, r * 0.72, 0]}
-            rotation={[0.25, 0.6, 0.12]}
-            scale={[1.08, 0.88, 0.95]}
-            castShadow
-            receiveShadow>
-            <dodecahedronGeometry args={[r, 0]} />
-            <meshStandardMaterial
-              color={world.boulderMain}
-              emissive={world.boulderEmissive}
-              emissiveIntensity={world.boulderEmissiveInt}
-              roughness={0.78}
-              flatShading
-            />
-          </mesh>
-          <mesh
-            position={[r * 0.42, r * 0.42, r * 0.2]}
-            rotation={[0.5, 0.2, 0.4]}
-            castShadow>
-            <dodecahedronGeometry args={[r * 0.56, 0]} />
-            <meshStandardMaterial
-              color={world.boulderAccent}
-              emissive={world.boulderEmissive}
-              emissiveIntensity={world.boulderEmissiveInt * 1.1}
-              roughness={0.82}
-              flatShading
-            />
-          </mesh>
-        </group>
+
+        {wid === 'snow' ? (
+          /* WORLD 2 (SNOW): Faceted Iceberg / Ice Crystal Spires (no savanna stones!) */
+          <group rotation={[0, innerRotY, 0]}>
+            <mesh position={[0, r * 0.95, 0]} castShadow>
+              <coneGeometry args={[r * 0.92, r * 1.95, 5]} />
+              <meshStandardMaterial
+                color="#7dd3fc"
+                emissive="#0284c7"
+                emissiveIntensity={0.45}
+                roughness={0.22}
+                metalness={0.18}
+                flatShading
+              />
+            </mesh>
+            <mesh position={[r * 0.45, r * 0.62, r * 0.15]} rotation={[0.15, 0.4, -0.25]} castShadow>
+              <coneGeometry args={[r * 0.52, r * 1.25, 5]} />
+              <meshStandardMaterial
+                color="#e0f2fe"
+                emissive="#38bdf8"
+                emissiveIntensity={0.35}
+                roughness={0.2}
+                flatShading
+              />
+            </mesh>
+          </group>
+        ) : wid === 'jungle' ? (
+          /* WORLD 3 (JUNGLE): Mossy Carved Jungle Totem / Fallen Trunk */
+          <group rotation={[0, innerRotY * 0.25, 0]}>
+            <mesh position={[0, r * 0.9, 0]} castShadow>
+              <cylinderGeometry args={[r * 0.68, r * 0.82, r * 1.8, 7]} />
+              <meshStandardMaterial color="#5c3a21" roughness={0.85} flatShading />
+            </mesh>
+            {/* Glowing carved tribal eyes & emerald moss crown */}
+            <mesh position={[-r * 0.24, r * 1.15, r * 0.68]}>
+              <boxGeometry args={[r * 0.22, r * 0.18, 0.12]} />
+              <meshBasicMaterial color="#fde047" toneMapped={false} />
+            </mesh>
+            <mesh position={[r * 0.24, r * 1.15, r * 0.68]}>
+              <boxGeometry args={[r * 0.22, r * 0.18, 0.12]} />
+              <meshBasicMaterial color="#fde047" toneMapped={false} />
+            </mesh>
+            <mesh position={[0, r * 1.82, 0]} castShadow>
+              <dodecahedronGeometry args={[r * 0.62, 0]} />
+              <meshStandardMaterial color="#15803d" emissive="#16a34a" emissiveIntensity={0.3} flatShading />
+            </mesh>
+          </group>
+        ) : wid === 'volcano' ? (
+          /* WORLD 4 (VOLCANO): Dark Obsidian Spikes with Blazing Magma Core (pops on light ash road!) */
+          <group rotation={[0, innerRotY, 0]}>
+            <mesh position={[0, r * 0.95, 0]} castShadow>
+              <octahedronGeometry args={[r * 0.95, 0]} />
+              <meshStandardMaterial
+                color="#1c1917"
+                emissive="#ea580c"
+                emissiveIntensity={0.45}
+                roughness={0.45}
+                flatShading
+              />
+            </mesh>
+            <mesh position={[0, r * 1.05, 0]}>
+              <octahedronGeometry args={[r * 0.62, 0]} />
+              <meshBasicMaterial color="#ff5500" toneMapped={false} />
+            </mesh>
+          </group>
+        ) : wid === 'neon' ? (
+          /* WORLD 5 (NEON): Cyber Laser Pylon Tower */
+          <group>
+            <mesh position={[0, r * 0.92, 0]} castShadow>
+              <boxGeometry args={[r * 1.15, r * 1.85, r * 1.15]} />
+              <meshStandardMaterial
+                color="#0f172a"
+                emissive="#db2777"
+                emissiveIntensity={0.45}
+                metalness={0.6}
+                roughness={0.25}
+                flatShading
+              />
+            </mesh>
+            <mesh position={[0, r * 0.65, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[r * 0.82, 0.1, 6, 12]} />
+              <meshBasicMaterial color="#ff2e4c" toneMapped={false} />
+            </mesh>
+            <mesh position={[0, r * 1.38, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[r * 0.72, 0.1, 6, 12]} />
+              <meshBasicMaterial color="#38bdf8" toneMapped={false} />
+            </mesh>
+          </group>
+        ) : (
+          /* WORLD 1 (SAVANNA): Classic Granite Stones / Boulders (exclusive to Savanna!) */
+          <group rotation={[0, innerRotY, 0]}>
+            <mesh
+              position={[0, r * 0.72, 0]}
+              rotation={[0.25, 0.6, 0.12]}
+              scale={[1.08, 0.88, 0.95]}
+              castShadow
+              receiveShadow>
+              <dodecahedronGeometry args={[r, 0]} />
+              <meshStandardMaterial
+                color={world.boulderMain}
+                emissive={world.boulderEmissive}
+                emissiveIntensity={world.boulderEmissiveInt}
+                roughness={0.78}
+                flatShading
+              />
+            </mesh>
+            <mesh
+              position={[r * 0.42, r * 0.42, r * 0.2]}
+              rotation={[0.5, 0.2, 0.4]}
+              castShadow>
+              <dodecahedronGeometry args={[r * 0.56, 0]} />
+              <meshStandardMaterial
+                color={world.boulderAccent}
+                emissive={world.boulderEmissive}
+                emissiveIntensity={world.boulderEmissiveInt * 1.1}
+                roughness={0.82}
+                flatShading
+              />
+            </mesh>
+          </group>
+        )}
       </group>
     );
   }
@@ -1772,22 +1864,76 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
   }
 
   if (kind === 'rollingBoulder') {
+    const wid = world.id;
     return (
       <group scale={[scale, scale, scale]}>
         <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[1.05, 1.28, 16]} />
           <meshBasicMaterial color="#ff2e4c" transparent opacity={0.9} toneMapped={false} />
         </mesh>
-        <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
-          <dodecahedronGeometry args={[1.05, 0]} />
-          <meshStandardMaterial
-            color={world.boulderMain}
-            emissive="#ff2e4c"
-            emissiveIntensity={0.55}
-            roughness={0.65}
-            flatShading
-          />
-        </mesh>
+        {wid === 'snow' ? (
+          /* World 2 (Snow): Giant Rolling Snowball! */
+          <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
+            <icosahedronGeometry args={[1.08, 1]} />
+            <meshStandardMaterial
+              color="#f8fafc"
+              emissive="#38bdf8"
+              emissiveIntensity={0.4}
+              roughness={0.45}
+              flatShading
+            />
+          </mesh>
+        ) : wid === 'jungle' ? (
+          /* World 3 (Jungle): Rolling Jungle Log! */
+          <mesh ref={rollingRef} position={[0, 0.9, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.78, 0.78, 2.35, 8]} />
+            <meshStandardMaterial
+              color="#713f12"
+              emissive="#15803d"
+              emissiveIntensity={0.28}
+              roughness={0.85}
+              flatShading
+            />
+          </mesh>
+        ) : wid === 'volcano' ? (
+          /* World 4 (Volcano): Rolling Magma Fireball! */
+          <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
+            <dodecahedronGeometry args={[1.06, 0]} />
+            <meshStandardMaterial
+              color="#1c1917"
+              emissive="#ff4500"
+              emissiveIntensity={1.25}
+              roughness={0.5}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+        ) : wid === 'neon' ? (
+          /* World 5 (Neon): Cyber Energy Drone Orb! */
+          <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
+            <octahedronGeometry args={[1.08, 0]} />
+            <meshStandardMaterial
+              color="#0f172a"
+              emissive="#ff2e4c"
+              emissiveIntensity={1.35}
+              metalness={0.6}
+              roughness={0.2}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+        ) : (
+          <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
+            <dodecahedronGeometry args={[1.05, 0]} />
+            <meshStandardMaterial
+              color={world.boulderMain}
+              emissive="#ff2e4c"
+              emissiveIntensity={0.55}
+              roughness={0.65}
+              flatShading
+            />
+          </mesh>
+        )}
       </group>
     );
   }

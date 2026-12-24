@@ -519,6 +519,8 @@ function Scene({
   const isUltra = graphicsQuality === 'ultra';
   const isUltraRef = useRef(isUltra);
   isUltraRef.current = isUltra;
+  const activeWorldIdRef = useRef(activeWorld.id);
+  activeWorldIdRef.current = activeWorld.id;
   const dirtTex = useMemo(() => createDirtTexture(activeWorld), [activeWorld]);
   const grassTex = useMemo(() => createSavannaGrassTexture(activeWorld), [activeWorld]);
   const skyMaterial = useMemo(() => createDynamicSkyMaterial(), []);
@@ -996,39 +998,45 @@ function Scene({
     [makeObs],
   );
 
-  // Curated fair wave generator (deterministic per trackSeed for multiplayer & track challenges!)
+  // Curated fair wave generator (reduced ~35-40% density + world/level-specific obstacles!)
   const spawnWave = useCallback(
     (zBase: number) => {
       const s = simRef.current;
       const waveIdx = waveCountRef.current++;
       const rand = waveRngRef.current;
+      const wid = activeWorldIdRef.current;
       const added: RunnerObstacle[] = [];
 
       const destrPool: ObstacleKind[] = ['crate', 'fence', 'tent', 'sandstone'];
       const pickDestr = () => destrPool[Math.floor(rand() * destrPool.length)];
+      // World-specific hazard mix: Savanna starts gentle with stones/mud, higher worlds scale up!
       const hazPool: ObstacleKind[] =
-        s.distance > 180
-          ? ['boulder', 'mud', 'barricade', 'boulderGiant']
-          : ['boulder', 'mud', 'barricade'];
+        wid === 'savanna'
+          ? s.distance > 360
+            ? ['boulder', 'mud', 'barricade']
+            : ['boulder', 'mud']
+          : wid === 'snow' || wid === 'jungle'
+            ? ['boulder', 'mud', 'barricade', 'boulderGiant']
+            : ['boulder', 'boulderGiant', 'mud', 'barricade'];
       const pickHaz = () => hazPool[Math.floor(rand() * hazPool.length)];
 
       if (waveIdx === 0) {
         added.push(makeObs('crate', 0, zBase));
         added.push(makeObs('fruit', 0, zBase - 5));
-        added.push(makeObs('fence', -3.6, zBase - 9));
-        added.push(makeObs('tent', 3.6, zBase - 9));
       } else if (waveIdx === 1) {
         added.push(makeObs('sandstone', -3.6, zBase));
         added.push(makeObs('boulder', 3.6, zBase));
-        added.push(makeObs('fruit', -3.6, zBase - 4.5));
+        added.push(makeObs('fruit', 0, zBase - 4.5));
       } else {
         const roll = rand();
+        let spawnedDynamic = false;
+
         if (roll < 0.22) {
+          // Fun Ramp or Trampoline + aerial fruits (clean jumpable row!)
           const rampLane = Math.floor(rand() * 3);
-          const useTrampoline = rand() < 0.5;
+          const useTrampoline = wid === 'jungle' ? rand() < 0.65 : rand() < 0.5;
           added.push(makeObs(useTrampoline ? 'trampoline' : 'ramp', LANE_X[rampLane], zBase));
           if (useTrampoline) {
-            // Aerial arc of 3 fruits to grab mid-air while doing a 360° flip!
             added.push(makeObs('fruit', LANE_X[rampLane], zBase - 6, 1, {y: 2.3}));
             added.push(makeObs('fruit', LANE_X[rampLane], zBase - 11, 1, {y: 3.1}));
             added.push(makeObs('fruit', LANE_X[rampLane], zBase - 16, 1, {y: 2.3}));
@@ -1036,65 +1044,76 @@ function Scene({
             added.push(makeObs('fruit', LANE_X[rampLane], zBase - 7.5));
           }
           const hazKind = rand() > 0.5 ? 'barricade' : 'mud';
-          added.push(makeObs(hazKind, LANE_X[0], zBase - 11));
-          added.push(makeObs(hazKind, LANE_X[1], zBase - 11));
-          added.push(makeObs(hazKind, LANE_X[2], zBase - 11));
-          added.push(makeObs('crate', LANE_X[rampLane], zBase - 19));
-        } else if (roll < 0.5) {
+          // Only block 2 lanes so there's always an escape even if you skip the ramp!
+          added.push(makeObs(hazKind, LANE_X[rampLane], zBase - 11));
+          added.push(makeObs(hazKind, LANE_X[(rampLane + 1) % 3], zBase - 11));
+        } else if (roll < 0.54) {
+          // Clean 1-hazard + 1-destructible + 1 completely OPEN lane!
           const hazLane = Math.floor(rand() * 3);
-          for (let l = 0; l < 3; l++) {
-            if (l === hazLane) {
-              added.push(makeObs(pickHaz(), LANE_X[l], zBase));
-            } else {
-              added.push(makeObs(pickDestr(), LANE_X[l], zBase));
-            }
+          const destrLane = (hazLane + 1) % 3;
+          const openLane = (hazLane + 2) % 3;
+          added.push(makeObs(pickHaz(), LANE_X[hazLane], zBase));
+          if (rand() > 0.25) {
+            added.push(makeObs(pickDestr(), LANE_X[destrLane], zBase));
           }
-          if (rand() > 0.35) {
-            const fruitLane = (hazLane + 1 + Math.floor(rand() * 2)) % 3;
-            added.push(makeObs('fruit', LANE_X[fruitLane], zBase - 6));
+          if (rand() > 0.3) {
+            added.push(makeObs('fruit', LANE_X[openLane], zBase - 4));
           }
-        } else if (roll < 0.78) {
+        } else if (roll < 0.8) {
+          // 2-hazard slalom in harder worlds, or 1-hazard + 1-crate in Savanna!
           const safeLane = Math.floor(rand() * 3);
           for (let l = 0; l < 3; l++) {
             if (l === safeLane) {
-              if (rand() > 0.35) {
-                added.push(makeObs(pickDestr(), LANE_X[l], zBase));
-              }
               if (rand() > 0.45) {
-                added.push(makeObs('fruit', LANE_X[l], zBase - 5));
+                added.push(makeObs('fruit', LANE_X[l], zBase - 3));
               }
+            } else if (wid === 'savanna' && l === (safeLane + 2) % 3 && rand() < 0.65) {
+              // Extra breathing room on Savanna Level 1
+              added.push(makeObs(pickDestr(), LANE_X[l], zBase));
             } else {
               added.push(makeObs(pickHaz(), LANE_X[l], zBase));
             }
           }
         } else {
-          const side = rand() > 0.5 ? 1 : -1;
-          added.push(makeObs('crate', side * 3.6, zBase));
-          added.push(makeObs('sandstone', 0, zBase - 5.5));
-          added.push(makeObs('tent', -side * 3.6, zBase - 11));
-          added.push(makeObs('fruit', 0, zBase - 1.5));
-          added.push(makeObs('boulder', -side * 3.6, zBase));
-          added.push(makeObs('mud', side * 3.6, zBase - 11));
+          // Clean solo moving challenge OR light smash lane (never stacked on 2 fixed hazards!)
+          const canMove =
+            (wid === 'savanna' && s.distance > 540) ||
+            wid === 'snow' ||
+            wid === 'jungle' ||
+            wid === 'volcano' ||
+            wid === 'neon';
+          const moveChance =
+            wid === 'savanna' ? 0.45 : wid === 'snow' ? 0.55 : wid === 'jungle' ? 0.6 : 0.72;
+          if (canMove && rand() < moveChance) {
+            spawnedDynamic = true;
+            const useJeep =
+              wid === 'savanna'
+                ? true
+                : wid === 'snow' || wid === 'jungle'
+                  ? false
+                  : rand() < 0.48;
+            const dir = rand() > 0.5 ? 1 : -1;
+            const dyn = makeObs(
+              useJeep ? 'jeep' : 'rollingBoulder',
+              dir > 0 ? -3.4 : 3.4,
+              zBase - 4,
+            );
+            dyn.moveDir = dir;
+            dyn.moveSpeed = useJeep ? 3.1 : 3.6;
+            added.push(dyn);
+            added.push(makeObs('fruit', 0, zBase + 3));
+          } else {
+            const side = rand() > 0.5 ? 1 : -1;
+            added.push(makeObs('crate', side * 3.6, zBase));
+            added.push(makeObs('fruit', 0, zBase - 2));
+            added.push(makeObs('tent', -side * 3.6, zBase - 8));
+          }
         }
 
-        // Dynamic Safari Jeep or Rolling Boulder challenge!
-        if (s.distance > 160 && rand() < 0.28) {
-          const isJeep = s.distance > 220 && rand() < 0.5;
-          const dir = rand() > 0.5 ? 1 : -1;
-          const dyn = makeObs(
-            isJeep ? 'jeep' : 'rollingBoulder',
-            dir > 0 ? -3.4 : 3.4,
-            zBase - 13,
-          );
-          dyn.moveDir = dir;
-          dyn.moveSpeed = isJeep ? 3.2 : 3.8;
-          added.push(dyn);
-        }
-
-        // Occasional Safari Explorer waving in the corridor (cartoon launch for +2 fruits!)
-        if (rand() < 0.34) {
+        // Occasional Safari Explorer waving in an open spot (cartoon launch for +2 fruits!)
+        if (!spawnedDynamic && rand() < 0.28) {
           const expLane = LANE_X[Math.floor(rand() * 3)];
-          added.push(makeObs('explorer', expLane, zBase - 14.5));
+          added.push(makeObs('explorer', expLane, zBase - 12));
         }
 
         // Occasional healing heart or fruit magnet power-up on a safe offset
@@ -1102,10 +1121,10 @@ function Scene({
         const needsHeart = s.hearts < s.maxHearts;
         if (needsHeart && pRoll < 0.16) {
           const lane = LANE_X[Math.floor(rand() * 3)];
-          added.push(makeObs('heartPickup', lane, zBase - 15));
+          added.push(makeObs('heartPickup', lane, zBase - 14));
         } else if (s.magnetTimer <= 0 && pRoll >= 0.16 && pRoll < 0.27) {
           const lane = LANE_X[Math.floor(rand() * 3)];
-          added.push(makeObs('magnetPickup', lane, zBase - 15));
+          added.push(makeObs('magnetPickup', lane, zBase - 14));
         }
       }
 
@@ -2297,7 +2316,13 @@ function Scene({
         nextWaveZRef.current = spawnCampGauntlet(spawnStart, milestone);
         listChanged = false;
       } else {
-        const gap = Math.max(20, s.speed * 0.92 + 6 + Math.random() * 6);
+        const wid = activeWorldIdRef.current;
+        const gap =
+          wid === 'savanna'
+            ? Math.max(30, s.speed * 1.24 + 11 + Math.random() * 7)
+            : wid === 'snow' || wid === 'jungle'
+              ? Math.max(26, s.speed * 1.12 + 8 + Math.random() * 6)
+              : Math.max(23, s.speed * 1.02 + 6 + Math.random() * 6);
         const spawnAt = nextWaveZRef.current - gap;
         nextWaveZRef.current = spawnAt;
         spawnWave(spawnAt);
