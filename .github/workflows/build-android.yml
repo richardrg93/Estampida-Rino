@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   build-apk:
@@ -33,6 +35,11 @@ jobs:
 
       - name: Build web bundle
         run: npm run build
+
+      - name: Upload GitHub Pages artifact (iPhone / Web PWA)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
 
       - name: Package OTA web-bundle.zip
         run: (cd dist && zip -r ../web-bundle.zip .)
@@ -91,3 +98,18 @@ jobs:
           NOTES="Compilación automática **${TAG}** (${MODE}). Incluye actualización automática OTA (\`web-bundle.zip\`) y el instalador \`.apk\`."
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" "$APK" "web-bundle.zip" --title "Estampida Rino ${TAG}" --notes "$NOTES"
+
+  deploy-pages:
+    needs: build-apk
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Deploy iPhone / Web PWA to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
