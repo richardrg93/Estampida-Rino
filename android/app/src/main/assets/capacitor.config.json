@@ -1,0 +1,13 @@
+{
+	"appId": "com.richard.rhinostampede",
+	"appName": "Estampida Rino",
+	"webDir": "dist",
+	"android": {
+		"backgroundColor": "#2e180c",
+		"allowMixedContent": true,
+		"webContentsDebuggingEnabled": false
+	},
+	"server": {
+		"androidScheme": "https"
+	}
+}

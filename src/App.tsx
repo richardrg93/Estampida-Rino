@@ -1,0 +1,849 @@
+// tslint:disable
+/* eslint-disable */
+import {
+  Info,
+  Play,
+  RotateCw,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
+  Home,
+} from 'lucide-react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {getConfig, THEME} from './constants';
+import {Game} from './Game';
+import {createInitialInputSnapshot, type InputSnapshot} from './input';
+import {
+  createTouchState,
+  FloatingStick,
+  TapButton,
+  useTouchMode,
+  useTouchReset,
+} from './TouchControls';
+import type {FloatingPopup, RunnerHudSnapshot} from './types';
+import BackgroundMusic from './utils/BackgroundMusic';
+import {
+  gameAudio,
+  GameState,
+  MenuOverlay,
+  useIsMobile,
+} from './utils/helper';
+import {
+  usePlayground,
+  usePlaygroundGameLifecycle,
+  usePlaygroundResume,
+} from './utils/usePlayground';
+
+interface CustomWindow extends Window {
+  canHandleBackKey?: boolean;
+}
+
+const INITIAL_HUD: RunnerHudSnapshot = {
+  score: 0,
+  distance: 0,
+  bestScore: 0,
+  hearts: getConfig('startingLives'),
+  maxHearts: getConfig('startingLives'),
+  combo: 1,
+  comboTimerNorm: 0,
+  fury: 0,
+  stampedeActive: false,
+  stampedeTimerNorm: 0,
+  surgeActive: false,
+  dayPhase: 'day',
+  countdownText: '',
+  toastText: '',
+  toastTone: 'gold',
+  toastSeq: 0,
+  smashedCount: 0,
+};
+
+function HeartIcon({filled}: {filled: boolean}) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill={filled ? '#ef4444' : '#3a2216'}
+      stroke={filled ? '#fecaca' : '#6e452e'}
+      strokeWidth="2"
+      className={`shrink-0 transition-transform duration-150 ${filled ? 'scale-100' : 'scale-90 opacity-60'}`}>
+      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+    </svg>
+  );
+}
+
+export default function App() {
+  // --- PLAYGROUND SDK INTEGRATION ---
+  const {sdk, isReady} = usePlayground();
+  const isMobile = useIsMobile();
+  const sharedInputRef = useRef<InputSnapshot>(createInitialInputSnapshot());
+  const touchRef = useRef(createTouchState());
+  const showTouchControls = useTouchMode(touchRef);
+
+  // Do not remove: Playground save/resume
+  const {initialLevel, initialScore, persistenceEnabled, autoStartPending} =
+    usePlaygroundResume({
+      isReady,
+      onAutoStart: () => {
+        if (gameStateRef.current.status === 'START') {
+          initGame();
+        }
+      },
+    });
+
+  const startLevel = initialLevel;
+  const startScore = initialScore;
+
+  const levelStartScoreRef = useRef(startScore);
+  const prevLevelRef = useRef(startLevel);
+  const runWonRef = useRef(false);
+
+  const [gameState, setGameState] = useState<GameState>({
+    status: 'START',
+    score: startScore,
+    level: startLevel,
+  });
+
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
+
+  const [gameKey, setGameKey] = useState(0);
+  const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
+  const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(false);
+  const [assistOn, setAssistOn] = useState(false);
+  const assistOnRef = useRef(assistOn);
+  assistOnRef.current = assistOn;
+
+  const bestScoreRef = useRef((() => {
+    try {
+      return parseInt(localStorage.getItem('rhino_stampede_best_score') || '0', 10) || 0;
+    } catch {
+      return 0;
+    }
+  })());
+  const [hud, setHud] = useState<RunnerHudSnapshot>(() => ({
+    ...INITIAL_HUD,
+    bestScore: bestScoreRef.current,
+  }));
+  const [visibleToast, setVisibleToast] = useState<{
+    text: string;
+    tone: RunnerHudSnapshot['toastTone'];
+    seq: number;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [popups, setPopups] = useState<FloatingPopup[]>([]);
+  const popupTimersRef = useRef<number[]>([]);
+
+  const handleSpawnPopup = useCallback((popup: FloatingPopup) => {
+    setPopups((prev) => [...prev.slice(-7), popup]);
+    const tid = window.setTimeout(() => {
+      setPopups((prev) => prev.filter((p) => p.id !== popup.id));
+    }, 920);
+    popupTimersRef.current.push(tid);
+  }, []);
+
+  // Reset touch state whenever game status, touch visibility, or menu overlay changes
+  useTouchReset(touchRef, gameState.status, showTouchControls, isGameMenuOpen);
+
+  // Load distinctive Google Fonts for sunlit savanna low-poly style
+  useEffect(() => {
+    const id = 'rhino-stampede-fonts';
+    if (!document.getElementById(id)) {
+      const link = document.createElement('link');
+      link.id = id;
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito:wght@700;800;900&display=swap';
+      document.head.appendChild(link);
+    }
+    gameAudio.setVolume(getConfig('defaultSfxVolume'));
+  }, []);
+
+  useEffect(() => {
+    if (gameState.level !== prevLevelRef.current) {
+      prevLevelRef.current = gameState.level;
+      levelStartScoreRef.current = gameStateRef.current.score;
+    }
+  }, [gameState.level]);
+
+  useEffect(() => {
+    if (gameState.status === 'VICTORY') {
+      runWonRef.current = true;
+    }
+    if (gameState.status === 'GAME_OVER') {
+      gameAudio.playDefeatMotif();
+      try {
+        localStorage.setItem('rhino_stampede_best_score', String(bestScoreRef.current));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [gameState.status]);
+
+  useEffect(() => {
+    const canHandleBackKey =
+      ['PLAYING', 'PAUSED'].includes(gameState.status) || isGameMenuOpen;
+    (window as CustomWindow).canHandleBackKey = canHandleBackKey;
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          type: 'PLAYGROUND_CAN_HANDLE_BACK_KEY',
+          value: canHandleBackKey,
+        },
+        '*',
+      );
+    }
+  }, [gameState.status, isGameMenuOpen]);
+
+  // Brief floating impact toast cleanup
+  useEffect(() => {
+    if (!hud.toastText || hud.toastSeq === 0) return;
+    setVisibleToast({
+      text: hud.toastText,
+      tone: hud.toastTone,
+      seq: hud.toastSeq,
+    });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setVisibleToast(null);
+      toastTimerRef.current = null;
+    }, 820);
+  }, [hud.toastSeq, hud.toastText, hud.toastTone]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      for (const tid of popupTimersRef.current) {
+        window.clearTimeout(tid);
+      }
+      popupTimersRef.current = [];
+    };
+  }, []);
+
+  // --- Game Init / Run Control ---
+  const startRun = useCallback(
+    (level: number, score: number) => {
+      levelStartScoreRef.current = score;
+      prevLevelRef.current = level;
+      runWonRef.current = false;
+      setIsGameMenuOpen(false);
+      setIsHowToPlayOpen(false);
+      setVisibleToast(null);
+      setPopups([]);
+      setHud({
+        ...INITIAL_HUD,
+        bestScore: bestScoreRef.current,
+        hearts: getConfig('startingLives'),
+        maxHearts: getConfig('startingLives'),
+      });
+      Object.assign(sharedInputRef.current, createInitialInputSnapshot());
+      setGameState((prev) => ({
+        ...prev,
+        status: 'PLAYING',
+        level,
+        score,
+      }));
+      setGameKey((prev) => prev + 1);
+      gameAudio.playConfirmSelect();
+
+      if (sdk) {
+        sdk.startGame();
+      }
+    },
+    [sdk],
+  );
+
+  const initGame = useCallback(() => {
+    if (persistenceEnabled && !runWonRef.current) {
+      startRun(gameStateRef.current.level, levelStartScoreRef.current);
+    } else {
+      startRun(1, 0);
+    }
+  }, [startRun, persistenceEnabled]);
+
+  const resetGame = useCallback(() => {
+    startRun(1, 0);
+  }, [startRun]);
+
+  const handleQuitToMenu = useCallback(() => {
+    setIsGameMenuOpen(false);
+    setIsHowToPlayOpen(false);
+    setVisibleToast(null);
+    setPopups([]);
+    gameAudio.playCrispClick();
+    setGameState((prev) => ({...prev, status: 'START'}));
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsHowToPlayOpen(false);
+    setIsGameMenuOpen((prev) => !prev);
+  }, []);
+
+  const handleToggleSfx = useCallback(() => {
+    const nextMuted = gameAudio.toggleMute();
+    setSfxMuted(nextMuted);
+    if (!nextMuted) gameAudio.playCrispClick();
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    setMusicMuted((prev) => !prev);
+    gameAudio.playCrispClick();
+  }, []);
+
+  // --- PLAYGROUND SDK SCORE & LIFECYCLE REPORTING ---
+  usePlaygroundGameLifecycle(gameState, sdk);
+
+  // Auto-start when ?autoplay is in the URL
+  const hasAutoplayed = useRef(false);
+  useEffect(() => {
+    if (
+      !hasAutoplayed.current &&
+      new URLSearchParams(window.location.search).has('autoplay')
+    ) {
+      hasAutoplayed.current = true;
+      initGame();
+    }
+  }, [initGame]);
+
+  const isMusicPlaying =
+    gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen;
+  const furyFull = hud.fury >= 100 && !hud.stampedeActive;
+
+  return (
+    <div
+      className="fixed inset-0 overflow-hidden touch-none flex flex-col select-none text-amber-50"
+      style={{
+        fontFamily: THEME.fontBody,
+        backgroundColor: '#2e180c',
+      }}>
+      <style>{`
+        @keyframes rhinoPopupFloat {
+          0% { opacity: 0; transform: translate(-50%, -40%) scale(0.65); }
+          18% { opacity: 1; transform: translate(-50%, -75%) scale(1.14); }
+          65% { opacity: 1; transform: translate(-50%, -135%) scale(1.0); }
+          100% { opacity: 0; transform: translate(-50%, -190%) scale(0.88); }
+        }
+      `}</style>
+      <BackgroundMusic
+        url={getConfig('backgroundMusicUrl')}
+        isPlaying={isMusicPlaying}
+        isMuted={musicMuted}
+        volume={getConfig('defaultMusicVolume')}
+      />
+
+      {/* Compact Top HUD Header (zero horizontal overflow at 360px, reserved Menu corner) */}
+      {gameState.status === 'PLAYING' && (
+        <header className="w-full max-w-full overflow-x-hidden flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-2 sm:px-3 py-1.5 bg-[#2e180c]/90 border-b border-amber-600/50 z-20 shrink-0">
+          {/* Left Readouts: Hearts, Score, Distance, Combo */}
+          <div className="flex flex-wrap min-w-0 items-center gap-1 sm:gap-2">
+            {/* 3 Hearts */}
+            <div
+              className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/40 shrink-0"
+              aria-label={`Corazones: ${hud.hearts}`}>
+              {Array.from({length: hud.maxHearts}).map((_, idx) => (
+                <HeartIcon key={idx} filled={idx < hud.hearts} />
+              ))}
+            </div>
+
+            {/* Score */}
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/40 text-[11px] sm:text-xs font-extrabold whitespace-nowrap">
+              <span className="text-amber-300/90 max-[400px]:hidden">PUNTOS</span>
+              <span className="text-amber-50 tabular-nums">{hud.score}</span>
+            </div>
+
+            {/* Distance */}
+            <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/40 text-[11px] sm:text-xs font-extrabold whitespace-nowrap">
+              <span className="text-amber-200 tabular-nums">{hud.distance}m</span>
+            </div>
+
+            {/* Best Score */}
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/35 text-[10px] sm:text-xs font-bold whitespace-nowrap max-[400px]:hidden">
+              <Trophy size={12} className="text-amber-400 shrink-0" />
+              <span className="text-amber-100 tabular-nums">{hud.bestScore}</span>
+            </div>
+
+            {/* Combo Multiplier */}
+            {hud.combo > 1 && (
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-400 text-[#2e180c] text-[11px] sm:text-xs font-black whitespace-nowrap shadow-sm">
+                <span>x{hud.combo}</span>
+                <span className="w-7 h-1.5 rounded-full bg-[#2e180c]/30 overflow-hidden inline-block">
+                  <span
+                    className="block h-full bg-[#2e180c]/85"
+                    style={{width: `${Math.round(hud.comboTimerNorm * 100)}%`}}
+                  />
+                </span>
+              </div>
+            )}
+
+            {/* Fury Meter Bar */}
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-400/50 shrink-0">
+              <Zap
+                size={12}
+                className={`shrink-0 ${
+                  hud.stampedeActive || furyFull
+                    ? 'text-yellow-300 animate-pulse'
+                    : 'text-amber-400'
+                }`}
+              />
+              <div className="w-14 sm:w-24 h-2.5 rounded-full bg-[#1f0f07] overflow-hidden border border-amber-700/60">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    hud.stampedeActive
+                      ? 'bg-gradient-to-r from-yellow-200 via-amber-300 to-orange-400'
+                      : furyFull
+                        ? 'bg-gradient-to-r from-amber-300 to-yellow-200 animate-pulse'
+                        : 'bg-gradient-to-r from-orange-600 to-amber-400'
+                  }`}
+                  style={{width: `${hud.fury}%`}}
+                />
+              </div>
+              <span className="text-[10px] font-black text-amber-200 whitespace-nowrap tabular-nums">
+                {hud.stampedeActive
+                  ? '¡YA!'
+                  : furyFull
+                    ? 'MÁX'
+                    : `${hud.fury}%`}
+              </span>
+            </div>
+          </div>
+
+          {/* Reserved Top-Right Menu Button */}
+          <button
+            type="button"
+            onClick={handleTogglePause}
+            aria-label="Menú"
+            className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#2e180c] text-xs font-black tracking-wide border border-amber-200 shadow-sm cursor-pointer">
+            Menú
+          </button>
+        </header>
+      )}
+
+      {/* Main 3D Canvas Viewport */}
+      <div className="flex-1 w-full min-h-0 relative overflow-hidden">
+        <Game
+          key={gameKey}
+          gameState={gameState}
+          setGameState={setGameState}
+          gameStateRef={gameStateRef}
+          externalInputRef={sharedInputRef}
+          touchRef={touchRef}
+          isPausedOverlay={isGameMenuOpen || isHowToPlayOpen}
+          assistOnRef={assistOnRef}
+          bestScoreRef={bestScoreRef}
+          onHudUpdate={setHud}
+          onSpawnPopup={handleSpawnPopup}
+          onTogglePause={handleTogglePause}
+          onToggleSfxMute={handleToggleSfx}
+        />
+
+        {/* Spatial Floating Impact Popups (+100 / x3 SMASH! / SPEED BOOST!) */}
+        {gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen &&
+          popups.length > 0 && (
+            <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
+              {popups.map((p) => (
+                <div
+                  key={p.id}
+                  className="absolute flex flex-col items-center leading-none whitespace-nowrap"
+                  style={{
+                    left: `${p.xPct}%`,
+                    top: `${p.yPct}%`,
+                    fontFamily: THEME.fontDisplay,
+                    animation: 'rhinoPopupFloat 0.9s ease-out forwards',
+                  }}>
+                  <span
+                    className={`font-black text-base sm:text-xl tracking-wide ${
+                      p.tone === 'gold'
+                        ? 'text-yellow-200'
+                        : p.tone === 'surge'
+                          ? 'text-cyan-200'
+                          : p.tone === 'danger'
+                            ? 'text-red-300'
+                            : 'text-amber-200'
+                    }`}
+                    style={{
+                      textShadow:
+                        '0 2px 0 rgba(36,16,6,0.95), 0 0 10px rgba(0,0,0,0.65)',
+                    }}>
+                    {p.text}
+                  </span>
+                  {p.subText && (
+                    <span
+                      className="font-extrabold text-[11px] sm:text-xs text-white mt-0.5"
+                      style={{textShadow: '0 1px 0 rgba(0,0,0,0.9)'}}>
+                      {p.subText}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+        {/* Standalone Launch Countdown Badge */}
+        {gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen &&
+          hud.countdownText && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+              <div
+                className="px-6 py-2 rounded-2xl bg-[#2e180c]/75 border-2 border-amber-300 text-amber-300 text-4xl sm:text-5xl font-black tracking-wider shadow-2xl"
+                style={{fontFamily: THEME.fontDisplay}}>
+                {hud.countdownText}
+              </div>
+            </div>
+          )}
+
+        {/* Brief Upper Smash / Fruit Toast (never blocks rhino center sightline) */}
+        {gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen &&
+          visibleToast && (
+            <div className="absolute top-3 left-0 right-0 flex justify-center pointer-events-none z-20">
+              <div
+                key={visibleToast.seq}
+                className={`px-3 py-1 rounded-full text-xs sm:text-sm font-black tracking-wide shadow-md border ${
+                  visibleToast.tone === 'gold'
+                    ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                    : visibleToast.tone === 'danger'
+                      ? 'bg-red-600 text-white border-red-200'
+                      : visibleToast.tone === 'wood'
+                        ? 'bg-[#6b3b18]/90 text-amber-200 border-amber-400'
+                        : 'bg-[#2e180c]/85 text-amber-100 border-amber-500'
+                }`}
+                style={{fontFamily: THEME.fontDisplay}}>
+                {visibleToast.text}
+              </div>
+            </div>
+          )}
+
+        {/* Subtle golden/amber edge vignette during Stampede Mode or Gauntlet Speed Boost */}
+        {gameState.status === 'PLAYING' &&
+          (hud.stampedeActive || hud.surgeActive) && (
+            <div
+              className="absolute inset-0 pointer-events-none z-10"
+              style={{
+                boxShadow: hud.stampedeActive
+                  ? 'inset 0 0 70px rgba(255, 200, 40, 0.58)'
+                  : 'inset 0 0 56px rgba(255, 165, 64, 0.42)',
+              }}
+            />
+          )}
+      </div>
+
+      {/* Sibling Touch Controls Overlay (strictly outside <Game /> / .canvas-wrapper) */}
+      {showTouchControls &&
+        gameState.status === 'PLAYING' &&
+        !isGameMenuOpen &&
+        !isHowToPlayOpen && (
+          <div className="absolute inset-0 z-30 pointer-events-none">
+            <FloatingStick
+              touch={touchRef}
+              radius={getConfig('stickRadiusPx')}
+              axis="x"
+              className="left-8 w-[calc(50%-40px)] max-w-[220px] h-[42%] max-h-[190px] min-h-[120px]"
+              style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}
+            />
+            <div
+              className="absolute right-8 flex flex-wrap justify-end items-end gap-3 max-w-[calc(50%-40px)]"
+              style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}>
+              <TapButton
+                touch={touchRef}
+                name="stampede"
+                ariaLabel="Activar Estampida"
+                testId="mobile-stampede"
+                className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 font-black text-[10px] leading-tight shrink-0 flex-col ${
+                  furyFull || hud.stampedeActive
+                    ? 'bg-amber-400 border-yellow-100 text-[#2e180c] shadow-[0_0_18px_rgba(255,204,40,0.9)] animate-pulse'
+                    : 'bg-[#2e180c]/60 border-amber-300/60 text-amber-200'
+                }`}>
+                <Zap size={16} />
+                <span>{hud.stampedeActive ? 'ON' : furyFull ? '¡YA!' : `${hud.fury}%`}</span>
+              </TapButton>
+              <TapButton
+                touch={touchRef}
+                name="jump"
+                ariaLabel="Saltar"
+                testId="mobile-jump"
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-amber-100 bg-amber-600/80 text-white font-black text-xs tracking-wide shrink-0 shadow-lg">
+                SALTAR
+              </TapButton>
+            </div>
+          </div>
+        )}
+
+      {/* START Screen Title Overlay */}
+      {gameState.status === 'START' && !autoStartPending && !isHowToPlayOpen && (
+        <MenuOverlay
+          tone="neutral"
+          zIndex={40}
+          backdropClassName="bg-black/35">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331a0d]/95 border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <div className="flex flex-col items-center gap-1">
+              <h1
+                className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300 text-center tracking-wide drop-shadow"
+                style={{fontFamily: THEME.fontDisplay}}>
+                {getConfig('title')}
+              </h1>
+              <p className="text-xs sm:text-sm text-amber-100/90 text-center line-clamp-2 [@media(max-height:450px)]:hidden">
+                Arrasa campamentos, salta peligros oscuros y desata tu furia dorada.
+              </p>
+            </div>
+
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={initGame}
+                autoFocus
+                data-testid="start-button"
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black tracking-wide flex items-center justify-center gap-2 border-2 border-yellow-100 shadow-lg cursor-pointer"
+                style={{fontFamily: THEME.fontDisplay}}>
+                <Play size={20} fill="#2e180c" />
+                JUGAR
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(true);
+                }}
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm sm:text-base [@media(max-height:450px)]:text-sm font-extrabold flex items-center justify-center gap-2 border border-amber-500/60 cursor-pointer">
+                <Info size={18} />
+                Cómo jugar
+              </button>
+            </div>
+
+            {/* Compact Color Legend & Dual-Input Hint (hidden on ultra-short landscape) */}
+            <div className="w-full grid grid-cols-2 gap-2 text-[11px] font-bold [@media(max-height:450px)]:hidden">
+              <div className="rounded-lg bg-amber-900/50 border border-amber-500/50 p-2 text-amber-200 text-center">
+                <div className="text-amber-300 font-black">CÁLIDOS = ROMPER</div>
+                <div>Cajas · Carpas · Bloques</div>
+              </div>
+              <div className="rounded-lg bg-zinc-900/75 border border-red-400/50 p-2 text-red-100 text-center">
+                <div className="text-red-300 font-black">OSCUROS = ESQUIVAR</div>
+                <div>Rocas · Lodo · Púas</div>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-amber-200/80 text-center font-bold [@media(max-height:450px)]:hidden">
+              {isMobile
+                ? 'Arrastra a la izquierda para girar · Botones Saltar y Estampida a la derecha'
+                : 'A/D o Flechas girar · Espacio/↑ saltar · Shift/E Estampida · M silenciar'}
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* Pause / Game Menu Overlay */}
+      {isGameMenuOpen && !isHowToPlayOpen && (
+        <MenuOverlay tone="neutral" zIndex={40} backdropClassName="bg-black/75">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331a0d] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <h2
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300"
+              style={{fontFamily: THEME.fontDisplay}}>
+              PAUSA
+            </h2>
+
+            {/* Only Resume is full-width */}
+            <button
+              type="button"
+              onClick={handleTogglePause}
+              autoFocus
+              className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black flex items-center justify-center gap-2 border-2 border-yellow-100 cursor-pointer"
+              style={{fontFamily: THEME.fontDisplay}}>
+              <Play size={18} fill="#2e180c" />
+              Reanudar
+            </button>
+
+            {/* Secondary buttons in 2-col grid (<= 4 rows total) */}
+            <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsGameMenuOpen(false);
+                  startRun(
+                    gameStateRef.current.level,
+                    levelStartScoreRef.current,
+                  );
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                <RotateCw size={15} />
+                Reiniciar
+              </button>
+              <button
+                type="button"
+                onClick={handleQuitToMenu}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                <Home size={15} />
+                Ir al Menú
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSfx}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                {sfxMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                Efectos: {sfxMuted ? 'No' : 'Sí'}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                {musicMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                Música: {musicMuted ? 'No' : 'Sí'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setAssistOn((prev) => !prev);
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                Ayuda: {assistOn ? 'Sí' : 'No'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(true);
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                <Info size={15} />
+                Cómo jugar
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* How to Play Modal (stacks cleanly above Start or Pause Menu) */}
+      {isHowToPlayOpen && (
+        <MenuOverlay
+          tone="neutral"
+          zIndex={60}
+          backdropClassName="bg-black/90">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#2b150a] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <h2
+              className="text-2xl sm:text-3xl [@media(max-height:450px)]:text-xl font-bold text-amber-300"
+              style={{fontFamily: THEME.fontDisplay}}>
+              CÓMO JUGAR
+            </h2>
+            <div className="w-full space-y-2 text-xs sm:text-sm text-amber-50">
+              <div className="rounded-xl bg-amber-900/50 border border-amber-500/50 p-2.5">
+                <strong className="text-amber-300">ROMPER (Colores cálidos):</strong>{' '}
+                Cajas de madera, cercas, carpas y rocas amarillas agrietadas
+                suben tu Combo (x2–x5) y llenan la barra de Furia.
+              </div>
+              <div className="rounded-xl bg-zinc-900/80 border border-red-400/50 p-2.5">
+                <strong className="text-red-300">ESQUIVAR O SALTAR (Oscuros):</strong>{' '}
+                Rocas de granito, charcos de lodo y barreras con púas quitan 1
+                Corazón y reinician el combo. ¡Usa las rampas para volar alto!
+              </div>
+              <div className="rounded-xl bg-yellow-900/50 border border-yellow-300/60 p-2.5">
+                <strong className="text-yellow-300">MODO ESTAMPIDA:</strong>{' '}
+                Recoge frutas doradas (+20% Furia). Al 100%, desata 5 s de
+                Estampida invencible para destrozar incluso rocas gigantes.
+              </div>
+              <div className="rounded-xl bg-[#402010] border border-amber-600/50 p-2.5 text-amber-200">
+                <strong>Controles:</strong> Joystick táctil izquierdo (o A/D y
+                flechas) para girar · SALTAR (o Espacio/↑) · Estampida (o
+                Shift/E) · M para silenciar.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                gameAudio.playCrispClick();
+                setIsHowToPlayOpen(false);
+              }}
+              autoFocus
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base font-black border-2 border-yellow-100 cursor-pointer"
+              style={{fontFamily: THEME.fontDisplay}}>
+              Volver
+            </button>
+          </div>
+        </MenuOverlay>
+      )}
+
+      {/* Game Over Screen with Instant Restart */}
+      {gameState.status === 'GAME_OVER' && (
+        <MenuOverlay tone="danger" zIndex={50} backdropClassName="bg-black/75">
+          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331610] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
+            <h2
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300"
+              style={{fontFamily: THEME.fontDisplay}}>
+              FIN DE LA ESTAMPIDA
+            </h2>
+
+            <div className="w-full grid grid-cols-2 gap-2 text-center">
+              <div className="rounded-xl bg-[#4a2216] border border-amber-500/40 p-2">
+                <div className="text-[10px] font-bold text-amber-200/80 uppercase">
+                  Puntaje
+                </div>
+                <div
+                  className="text-2xl font-bold text-white tabular-nums"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  {hud.score}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#4a2216] border border-amber-500/40 p-2">
+                <div className="text-[10px] font-bold text-amber-200/80 uppercase">
+                  Récord
+                </div>
+                <div
+                  className="text-2xl font-bold text-amber-300 tabular-nums"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  {hud.bestScore}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#4a2216] border border-amber-500/30 p-1.5 [@media(max-height:450px)]:hidden">
+                <div className="text-[10px] font-bold text-amber-200/80 uppercase">
+                  Distancia
+                </div>
+                <div className="text-lg font-extrabold text-amber-100 tabular-nums">
+                  {hud.distance}m
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#4a2216] border border-amber-500/30 p-1.5 [@media(max-height:450px)]:hidden">
+                <div className="text-[10px] font-bold text-amber-200/80 uppercase">
+                  Destrozados
+                </div>
+                <div className="text-lg font-extrabold text-orange-300 tabular-nums">
+                  {hud.smashedCount}
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={initGame}
+                autoFocus
+                data-testid="restart-button"
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black flex items-center justify-center gap-2 border-2 border-yellow-100 cursor-pointer"
+                style={{fontFamily: THEME.fontDisplay}}>
+                <RotateCw size={18} />
+                JUGAR DE NUEVO
+              </button>
+              <button
+                type="button"
+                onClick={handleQuitToMenu}
+                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm sm:text-base [@media(max-height:450px)]:text-sm font-extrabold flex items-center justify-center gap-2 border border-amber-500/60 cursor-pointer">
+                <Home size={17} />
+                Menú Principal
+              </button>
+            </div>
+          </div>
+        </MenuOverlay>
+      )}
+    </div>
+  );
+}

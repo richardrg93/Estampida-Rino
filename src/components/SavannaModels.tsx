@@ -1,0 +1,1158 @@
+import {useFrame} from '@react-three/fiber';
+import React, {useMemo, useRef} from 'react';
+import * as THREE from 'three';
+import {THEME} from '../constants';
+import type {ObstacleKind} from '../types';
+
+/** Deterministic RNG for procedural texture baking and scenery placement. */
+export function createSeededRng(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Bakes a warm sunlit ochre savanna dirt corridor texture with worn tracks & grit. */
+export function createDirtTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(4201);
+
+  // Base warm ochre dirt gradient across width
+  const grad = ctx.createLinearGradient(0, 0, size, 0);
+  grad.addColorStop(0.0, '#b36b32');
+  grad.addColorStop(0.12, '#cf8845');
+  grad.addColorStop(0.28, '#dd9b56');
+  grad.addColorStop(0.5, '#d18a47');
+  grad.addColorStop(0.72, '#dd9b56');
+  grad.addColorStop(0.88, '#cf8845');
+  grad.addColorStop(1.0, '#b36b32');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle dashed sandy lanes for instant depth/speed readability
+  ctx.fillStyle = 'rgba(255, 224, 168, 0.22)';
+  for (let i = 0; i < 6; i++) {
+    const y = i * (size / 6) + 10;
+    ctx.fillRect(size * 0.34 - 5, y, 10, 44);
+    ctx.fillRect(size * 0.66 - 5, y, 10, 44);
+  }
+
+  // Hoof-worn tracks & soft longitudinal striations
+  for (let i = 0; i < 40; i++) {
+    const x = rng() * size;
+    const w = 3 + rng() * 12;
+    ctx.fillStyle =
+      rng() > 0.5 ? 'rgba(255,215,150,0.08)' : 'rgba(130,72,28,0.1)';
+    ctx.fillRect(x, 0, w, size);
+  }
+
+  // Scattered low-poly pebbles and dust speckles
+  for (let i = 0; i < 2600; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 1 + rng() * 3.5;
+    const pick = rng();
+    ctx.fillStyle =
+      pick < 0.33
+        ? '#f0bd7c'
+        : pick < 0.66
+          ? '#a6602a'
+          : '#c77f3c';
+    ctx.fillRect(x, y, r, r * (0.7 + rng() * 0.6));
+  }
+
+  // Darker edge shoulders to frame corridor cleanly
+  ctx.fillStyle = 'rgba(122, 64, 24, 0.35)';
+  ctx.fillRect(0, 0, 22, size);
+  ctx.fillRect(size - 22, 0, 22, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 10);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Bakes a dry golden savanna grass verge texture. */
+export function createSavannaGrassTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createSeededRng(7331);
+
+  ctx.fillStyle = '#c4963c';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 1200; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const s = 2 + rng() * 8;
+    const p = rng();
+    ctx.fillStyle =
+      p < 0.4 ? '#d9ab4e' : p < 0.78 ? '#9a9b3a' : '#ad7731';
+    ctx.fillRect(x, y, s, s);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 12);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Creates a smooth GLSL gradient sky shader supporting day -> sunset -> twilight transitions. */
+export function createDynamicSkyMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTopColor: {value: new THREE.Color('#4d9ee0')},
+      uMidColor: {value: new THREE.Color('#8ec3ea')},
+      uHorizonColor: {value: new THREE.Color('#f5cb86')},
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = normalize(worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTopColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uHorizonColor;
+      varying vec3 vWorldPos;
+      void main() {
+        float h = clamp(vWorldPos.y, 0.0, 1.0);
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.34, h));
+        col = mix(col, uTopColor, smoothstep(0.3, 0.88, h));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/** Flickering low-poly campfire placed beside explorer camp tents (glows bright in sunset/twilight). */
+function Campfire({
+  position,
+  nightFactorRef,
+}: {
+  position: [number, number, number];
+  nightFactorRef?: React.MutableRefObject<number>;
+}) {
+  const outerFlameRef = useRef<THREE.Mesh>(null);
+  const innerFlameRef = useRef<THREE.Mesh>(null);
+  const glowLightRef = useRef<THREE.PointLight>(null);
+
+  useFrame(({clock}) => {
+    const t = clock.getElapsedTime();
+    const nf = nightFactorRef?.current ?? 0;
+    const flick = 0.88 + Math.sin(t * 17 + position[0]) * 0.14 + Math.cos(t * 23) * 0.08;
+    if (outerFlameRef.current) {
+      outerFlameRef.current.scale.set(0.95 + nf * 0.25, flick * (1 + nf * 0.35), 0.95 + nf * 0.25);
+      outerFlameRef.current.rotation.y = t * 2.2;
+    }
+    if (innerFlameRef.current) {
+      innerFlameRef.current.scale.set(0.9, flick * (1.05 + nf * 0.28), 0.9);
+    }
+    if (glowLightRef.current) {
+      glowLightRef.current.intensity = (3.5 + nf * 19.0) * flick;
+    }
+  });
+
+  return (
+    <group position={position}>
+      {/* Ring of low-poly campfire stones */}
+      {[0, 1, 2, 3, 4, 5].map((i) => {
+        const a = (i / 6) * Math.PI * 2;
+        return (
+          <mesh key={i} position={[Math.cos(a) * 0.44, 0.1, Math.sin(a) * 0.44]}>
+            <dodecahedronGeometry args={[0.14, 0]} />
+            <meshStandardMaterial color="#59504a" roughness={0.92} flatShading />
+          </mesh>
+        );
+      })}
+      {/* Crossed firewood logs */}
+      <mesh position={[0, 0.14, 0]} rotation={[0.15, 0.4, Math.PI / 2]}>
+        <cylinderGeometry args={[0.07, 0.08, 0.68, 5]} />
+        <meshStandardMaterial color="#5c361c" roughness={0.95} flatShading />
+      </mesh>
+      <mesh position={[0, 0.18, 0]} rotation={[-0.15, -0.7, Math.PI / 2]}>
+        <cylinderGeometry args={[0.065, 0.075, 0.64, 5]} />
+        <meshStandardMaterial color="#4a2914" roughness={0.95} flatShading />
+      </mesh>
+      {/* Warm flickering outer & inner flames */}
+      <mesh ref={outerFlameRef} position={[0, 0.46, 0]}>
+        <coneGeometry args={[0.26, 0.68, 5]} />
+        <meshBasicMaterial color="#ff6e1a" toneMapped={false} />
+      </mesh>
+      <mesh ref={innerFlameRef} position={[0, 0.38, 0]}>
+        <coneGeometry args={[0.15, 0.48, 5]} />
+        <meshBasicMaterial color="#ffe57a" toneMapped={false} />
+      </mesh>
+      {/* Warm radial glow onto the tent canvas and dirt road */}
+      <pointLight
+        ref={glowLightRef}
+        color="#ff8c2b"
+        intensity={4}
+        distance={14}
+        decay={1.5}
+        position={[0, 0.85, 0]}
+      />
+    </group>
+  );
+}
+
+/** Ground-level high-speed warning chevron marker placed strictly ahead (+Z) of hazards. */
+function HazardWarningStrip({
+  width,
+  zOffset,
+  tone = 'amber',
+  highSpeedRef,
+  nightFactorRef,
+}: {
+  width: number;
+  zOffset: number;
+  tone?: 'amber' | 'crimson';
+  highSpeedRef?: React.MutableRefObject<number>;
+  nightFactorRef?: React.MutableRefObject<number>;
+}) {
+  const col = tone === 'crimson' ? '#ff4d3d' : '#ffae24';
+  const mat1 = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [col],
+  );
+  const mat2 = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#ffe066',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const groupRef = useRef<THREE.Group>(null);
+
+  React.useEffect(() => {
+    return () => {
+      mat1.dispose();
+      mat2.dispose();
+    };
+  }, [mat1, mat2]);
+
+  useFrame(({clock}) => {
+    const t = clock.getElapsedTime();
+    const hs = highSpeedRef?.current ?? 0.35;
+    const nf = nightFactorRef?.current ?? 0;
+    const baseOpacity = Math.min(0.98, 0.42 + hs * 0.44 + nf * 0.28);
+    mat1.opacity = baseOpacity * (0.62 + 0.38 * Math.sin(t * (7 + hs * 5)));
+    mat2.opacity = baseOpacity * (0.62 + 0.38 * Math.sin(t * (7 + hs * 5) - 1.3));
+    if (groupRef.current) {
+      const stretch = 1 + hs * 0.5;
+      groupRef.current.scale.set(1, 1, stretch);
+    }
+  });
+
+  return (
+    <group ref={groupRef} position={[0, 0.045, zOffset]}>
+      {/* Dark outline base pad for crisp daylight & twilight readability */}
+      <mesh position={[0, -0.005, 1.55]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[width, 3.2]} />
+        <meshBasicMaterial color="#1f0f0a" transparent opacity={0.36} depthWrite={false} />
+      </mesh>
+      <group position={[0, 0.006, 2.35]}>
+        <mesh position={[-width * 0.2, 0, 0]} rotation={[-Math.PI / 2, 0, 0.46]} material={mat1}>
+          <planeGeometry args={[width * 0.44, 0.34]} />
+        </mesh>
+        <mesh position={[width * 0.2, 0, 0]} rotation={[-Math.PI / 2, 0, -0.46]} material={mat1}>
+          <planeGeometry args={[width * 0.44, 0.34]} />
+        </mesh>
+      </group>
+      <group position={[0, 0.006, 0.95]}>
+        <mesh position={[-width * 0.2, 0, 0]} rotation={[-Math.PI / 2, 0, 0.46]} material={mat2}>
+          <planeGeometry args={[width * 0.44, 0.34]} />
+        </mesh>
+        <mesh position={[width * 0.2, 0, 0]} rotation={[-Math.PI / 2, 0, -0.46]} material={mat2}>
+          <planeGeometry args={[width * 0.44, 0.34]} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+/** Shared refs allowing Game.tsx to imperatively animate the rhino every frame. */
+export interface RhinoAnimRefs {
+  root: THREE.Group | null;
+  body: THREE.Group | null;
+  head: THREE.Group | null;
+  legFL: THREE.Group | null;
+  legFR: THREE.Group | null;
+  legBL: THREE.Group | null;
+  legBR: THREE.Group | null;
+  earL: THREE.Group | null;
+  earR: THREE.Group | null;
+  tail: THREE.Group | null;
+  aura: THREE.Mesh | null;
+  hornMain: THREE.MeshStandardMaterial | null;
+  hornSmall: THREE.MeshStandardMaterial | null;
+  bodyMat: THREE.MeshStandardMaterial | null;
+  darkMat: THREE.MeshStandardMaterial | null;
+  light: THREE.PointLight | null;
+}
+
+/**
+ * Chunky stylized low-poly African rhinoceros.
+ * Authored strictly facing -Z with hoof bottoms resting cleanly at local Y = 0!
+ */
+export function RhinoModel({
+  animRefs,
+}: {
+  animRefs: React.MutableRefObject<RhinoAnimRefs>;
+}) {
+  const setRef =
+    <K extends keyof RhinoAnimRefs>(key: K) =>
+    (node: RhinoAnimRefs[K]) => {
+      animRefs.current[key] = node;
+    };
+
+  return (
+    <group ref={setRef('root')}>
+      <group ref={setRef('body')}>
+        {/* Main chunky barrel torso (center y=1.35, spans ~0.75..1.95) */}
+        <mesh position={[0, 1.38, 0.08]} castShadow receiveShadow>
+          <boxGeometry args={[1.42, 1.18, 2.05]} />
+          <meshStandardMaterial
+            ref={setRef('bodyMat')}
+            color={THEME.rhinoBody}
+            roughness={0.82}
+            flatShading
+          />
+        </mesh>
+
+        {/* Rounded back armor plate / ridge */}
+        <mesh position={[0, 1.98, 0.02]} castShadow>
+          <boxGeometry args={[1.18, 0.24, 1.72]} />
+          <meshStandardMaterial
+            ref={setRef('darkMat')}
+            color={THEME.rhinoDark}
+            roughness={0.8}
+            flatShading
+          />
+        </mesh>
+
+        {/* Prominent muscular shoulder hump */}
+        <mesh position={[0, 1.82, -0.72]} rotation={[0.22, 0, 0]} castShadow>
+          <boxGeometry args={[1.52, 0.78, 0.85]} />
+          <meshStandardMaterial
+            color={THEME.rhinoDark}
+            roughness={0.8}
+            flatShading
+          />
+        </mesh>
+
+        {/* Armor shoulder flank folds */}
+        <mesh position={[-0.74, 1.38, -0.45]} castShadow>
+          <boxGeometry args={[0.14, 0.96, 0.68]} />
+          <meshStandardMaterial
+            color={THEME.rhinoDark}
+            roughness={0.85}
+            flatShading
+          />
+        </mesh>
+        <mesh position={[0.74, 1.38, -0.45]} castShadow>
+          <boxGeometry args={[0.14, 0.96, 0.68]} />
+          <meshStandardMaterial
+            color={THEME.rhinoDark}
+            roughness={0.85}
+            flatShading
+          />
+        </mesh>
+
+        {/* Rear armor haunch plate */}
+        <mesh position={[0, 1.54, 0.86]} castShadow>
+          <boxGeometry args={[1.48, 0.98, 0.72]} />
+          <meshStandardMaterial
+            color={THEME.rhinoDark}
+            roughness={0.82}
+            flatShading
+          />
+        </mesh>
+
+        {/* Lighter gray underbelly */}
+        <mesh position={[0, 0.82, 0.06]}>
+          <boxGeometry args={[1.14, 0.2, 1.62]} />
+          <meshStandardMaterial
+            color={THEME.rhinoBelly}
+            roughness={0.9}
+            flatShading
+          />
+        </mesh>
+
+        {/* Articulated heavy head facing -Z */}
+        <group ref={setRef('head')} position={[0, 1.5, -0.95]}>
+          {/* Thick neck / cranium */}
+          <mesh position={[0, 0.08, -0.34]} castShadow>
+            <boxGeometry args={[1.08, 0.92, 0.84]} />
+            <meshStandardMaterial
+              color={THEME.rhinoBody}
+              roughness={0.82}
+              flatShading
+            />
+          </mesh>
+
+          {/* Broad forward snout */}
+          <mesh position={[0, -0.08, -0.92]} castShadow>
+            <boxGeometry args={[0.88, 0.68, 0.62]} />
+            <meshStandardMaterial
+              color={THEME.rhinoBelly}
+              roughness={0.82}
+              flatShading
+            />
+          </mesh>
+
+          {/* Snout lip / nostrils */}
+          <mesh position={[-0.22, -0.14, -1.24]}>
+            <boxGeometry args={[0.14, 0.12, 0.06]} />
+            <meshStandardMaterial color="#2a2d30" roughness={0.9} />
+          </mesh>
+          <mesh position={[0.22, -0.14, -1.24]}>
+            <boxGeometry args={[0.14, 0.12, 0.06]} />
+            <meshStandardMaterial color="#2a2d30" roughness={0.9} />
+          </mesh>
+
+          {/* Expressive low-poly eyes + fierce brow ridges */}
+          <mesh position={[-0.55, 0.16, -0.62]}>
+            <boxGeometry args={[0.08, 0.18, 0.18]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.4} />
+          </mesh>
+          <mesh position={[-0.57, 0.15, -0.65]}>
+            <boxGeometry args={[0.06, 0.1, 0.1]} />
+            <meshStandardMaterial color="#18191b" roughness={0.3} />
+          </mesh>
+          <mesh position={[0.55, 0.16, -0.62]}>
+            <boxGeometry args={[0.08, 0.18, 0.18]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.4} />
+          </mesh>
+          <mesh position={[0.57, 0.15, -0.65]}>
+            <boxGeometry args={[0.06, 0.1, 0.1]} />
+            <meshStandardMaterial color="#18191b" roughness={0.3} />
+          </mesh>
+
+          {/* Determined angled brow */}
+          <mesh position={[-0.55, 0.3, -0.62]} rotation={[0.24, 0, 0]}>
+            <boxGeometry args={[0.12, 0.1, 0.34]} />
+            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+          </mesh>
+          <mesh position={[0.55, 0.3, -0.62]} rotation={[0.24, 0, 0]}>
+            <boxGeometry args={[0.12, 0.1, 0.34]} />
+            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+          </mesh>
+
+          {/* Ears */}
+          <group ref={setRef('earL')} position={[-0.44, 0.56, -0.14]}>
+            <mesh
+              position={[-0.08, 0.16, 0]}
+              rotation={[0.2, 0.2, 0.36]}
+              castShadow>
+              <boxGeometry args={[0.18, 0.34, 0.12]} />
+              <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+            </mesh>
+            <mesh
+              position={[-0.08, 0.16, -0.05]}
+              rotation={[0.2, 0.2, 0.36]}>
+              <boxGeometry args={[0.1, 0.22, 0.06]} />
+              <meshStandardMaterial color="#c4948a" flatShading />
+            </mesh>
+          </group>
+          <group ref={setRef('earR')} position={[0.44, 0.56, -0.14]}>
+            <mesh
+              position={[0.08, 0.16, 0]}
+              rotation={[0.2, -0.2, -0.36]}
+              castShadow>
+              <boxGeometry args={[0.18, 0.34, 0.12]} />
+              <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+            </mesh>
+            <mesh
+              position={[0.08, 0.16, -0.05]}
+              rotation={[0.2, -0.2, -0.36]}>
+              <boxGeometry args={[0.1, 0.22, 0.06]} />
+              <meshStandardMaterial color="#c4948a" flatShading />
+            </mesh>
+          </group>
+
+          {/* Prominent curved FRONT white ivory horn */}
+          <mesh
+            position={[0, 0.56, -1.18]}
+            rotation={[-0.22, 0, 0]}
+            castShadow>
+            <coneGeometry args={[0.23, 0.96, 6]} />
+            <meshStandardMaterial
+              ref={setRef('hornMain')}
+              color={THEME.rhinoHorn}
+              emissive="#ffaa00"
+              emissiveIntensity={0}
+              roughness={0.35}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Second smaller REAR white horn */}
+          <mesh
+            position={[0, 0.44, -0.78]}
+            rotation={[-0.12, 0, 0]}
+            castShadow>
+            <coneGeometry args={[0.15, 0.52, 6]} />
+            <meshStandardMaterial
+              ref={setRef('hornSmall')}
+              color={THEME.rhinoHorn}
+              emissive="#ffaa00"
+              emissiveIntensity={0}
+              roughness={0.35}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
+
+        {/* Stubby tufted tail at +Z */}
+        <group ref={setRef('tail')} position={[0, 1.54, 1.18]}>
+          <mesh position={[0, -0.24, 0.16]} rotation={[0.55, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.05, 0.04, 0.58, 5]} />
+            <meshStandardMaterial color={THEME.rhinoDark} flatShading />
+          </mesh>
+          <mesh position={[0, -0.48, 0.34]} rotation={[0.55, 0, 0]}>
+            <coneGeometry args={[0.11, 0.24, 5]} />
+            <meshStandardMaterial color="#2c2f33" flatShading />
+          </mesh>
+        </group>
+
+        {/* Four chunky pillar legs pivoted at y = 0.78; hooves rest strictly at y = 0 */}
+        <group ref={setRef('legFL')} position={[-0.48, 0.78, -0.64]}>
+          <RhinoLeg />
+        </group>
+        <group ref={setRef('legFR')} position={[0.48, 0.78, -0.64]}>
+          <RhinoLeg />
+        </group>
+        <group ref={setRef('legBL')} position={[-0.48, 0.78, 0.68]}>
+          <RhinoLeg />
+        </group>
+        <group ref={setRef('legBR')} position={[0.48, 0.78, 0.68]}>
+          <RhinoLeg />
+        </group>
+      </group>
+
+      {/* Golden Stampede Aura shell (hidden unless Stampede Mode is active) */}
+      <mesh ref={setRef('aura')} position={[0, 1.35, -0.2]} visible={false}>
+        <icosahedronGeometry args={[1.9, 1]} />
+        <meshBasicMaterial
+          color="#ffcf3d"
+          transparent
+          opacity={0.28}
+          wireframe
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* Stampede Golden Point Light */}
+      <pointLight
+        ref={setRef('light')}
+        color="#ffbe33"
+        intensity={0}
+        distance={14}
+        decay={1.4}
+        position={[0, 1.9, -1.0]}
+      />
+    </group>
+  );
+}
+
+function RhinoLeg() {
+  return (
+    <group>
+      {/* Upper leg pillar: height 0.66 centered at -0.33 => spans -0.66..0 */}
+      <mesh position={[0, -0.33, 0]} castShadow>
+        <boxGeometry args={[0.38, 0.66, 0.42]} />
+        <meshStandardMaterial
+          color={THEME.rhinoBody}
+          roughness={0.85}
+          flatShading
+        />
+      </mesh>
+      {/* Hoof base: height 0.16 centered at -0.70 => spans -0.78..-0.62 (bottom EXACTLY at local y = 0!) */}
+      <mesh position={[0, -0.7, -0.02]} castShadow>
+        <boxGeometry args={[0.42, 0.16, 0.48]} />
+        <meshStandardMaterial
+          color={THEME.rhinoDark}
+          roughness={0.9}
+          flatShading
+        />
+      </mesh>
+      {/* Three stylized ivory toe nails facing -Z */}
+      <mesh position={[-0.12, -0.74, -0.26]}>
+        <boxGeometry args={[0.08, 0.08, 0.06]} />
+        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+      </mesh>
+      <mesh position={[0, -0.74, -0.27]}>
+        <boxGeometry args={[0.09, 0.08, 0.06]} />
+        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+      </mesh>
+      <mesh position={[0.12, -0.74, -0.26]}>
+        <boxGeometry args={[0.08, 0.08, 0.06]} />
+        <meshStandardMaterial color={THEME.rhinoHorn} flatShading />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Low-poly stylized African acacia tree (wide flat-topped canopy + splayed branches).
+ */
+export function AcaciaTree({
+  position,
+  scale = 1,
+  rotY = 0,
+  tint = THEME.acaciaLeaf,
+}: {
+  position: [number, number, number];
+  scale?: number;
+  rotY?: number;
+  tint?: string;
+}) {
+  return (
+    <group position={position} rotation={[0, rotY, 0]} scale={[scale, scale, scale]}>
+      {/* Gnarled trunk */}
+      <mesh position={[0, 1.8, 0]} rotation={[0.05, 0, -0.04]} castShadow>
+        <cylinderGeometry args={[0.24, 0.44, 3.6, 6]} />
+        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+      </mesh>
+      {/* Spreading diagonal branches */}
+      <mesh position={[-1.0, 3.4, 0.1]} rotation={[0.05, 0, 0.62]} castShadow>
+        <cylinderGeometry args={[0.12, 0.2, 2.2, 5]} />
+        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+      </mesh>
+      <mesh position={[1.1, 3.55, -0.15]} rotation={[-0.08, 0, -0.68]} castShadow>
+        <cylinderGeometry args={[0.11, 0.19, 2.4, 5]} />
+        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+      </mesh>
+      {/* Iconic flat-topped umbrella canopies */}
+      <mesh position={[0, 4.45, 0]} scale={[3.4, 0.52, 2.7]} castShadow receiveShadow>
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={tint} roughness={0.85} flatShading />
+      </mesh>
+      <mesh position={[-1.85, 4.15, 0.35]} scale={[2.0, 0.44, 1.8]} castShadow>
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={THEME.acaciaLeafAlt} roughness={0.85} flatShading />
+      </mesh>
+      <mesh position={[2.05, 4.25, -0.35]} scale={[2.2, 0.46, 1.9]} castShadow>
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={tint} roughness={0.85} flatShading />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Low-poly red terracotta cliff / mesa formation flanking the corridor.
+ */
+export function RedCliff({
+  position,
+  scale = [1, 1, 1],
+  rotY = 0,
+}: {
+  position: [number, number, number];
+  scale?: [number, number, number];
+  rotY?: number;
+}) {
+  return (
+    <group position={position} rotation={[0, rotY, 0]} scale={scale}>
+      <mesh position={[0, 3.2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[7.5, 6.4, 9.0]} />
+        <meshStandardMaterial color={THEME.cliffRed} roughness={0.92} flatShading />
+      </mesh>
+      <mesh position={[-0.4, 6.9, 0.3]} castShadow receiveShadow>
+        <boxGeometry args={[5.8, 2.0, 6.8]} />
+        <meshStandardMaterial color={THEME.cliffHighlight} roughness={0.9} flatShading />
+      </mesh>
+      <mesh position={[1.4, 1.6, 2.8]} castShadow>
+        <boxGeometry args={[4.5, 3.2, 4.5]} />
+        <meshStandardMaterial color={THEME.cliffDark} roughness={0.94} flatShading />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Color-coded obstacle / destructible / ramp / fruit meshes.
+ * Every prop rests cleanly on Y = 0!
+ */
+export function ObstacleMesh({
+  kind,
+  scale = 1,
+  innerRotY = 0,
+  hasCampfire = false,
+  campfireSide = 1,
+  nightFactorRef,
+  highSpeedRef,
+}: {
+  kind: ObstacleKind;
+  scale?: number;
+  innerRotY?: number;
+  hasCampfire?: boolean;
+  campfireSide?: number;
+  nightFactorRef?: React.MutableRefObject<number>;
+  highSpeedRef?: React.MutableRefObject<number>;
+}) {
+  const fruitRef = useRef<THREE.Group>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+
+  useFrame(({clock}) => {
+    if (kind === 'fruit' && fruitRef.current) {
+      const t = clock.getElapsedTime();
+      fruitRef.current.rotation.y = t * 2.6;
+      fruitRef.current.position.y = 1.25 + Math.sin(t * 4.2) * 0.2;
+      if (ringRef.current) {
+        const s = 1 + Math.sin(t * 5.0) * 0.16;
+        ringRef.current.scale.set(s, s, s);
+      }
+    }
+  });
+
+  if (kind === 'crate') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Bottom warm wooden crate */}
+        <mesh position={[0, 0.65, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.35, 1.3, 1.35]} />
+          <meshStandardMaterial color={THEME.crateWood} roughness={0.78} flatShading />
+        </mesh>
+        {/* Cross planks */}
+        <mesh position={[0, 0.65, 0.69]} rotation={[0, 0, Math.PI / 4]}>
+          <boxGeometry args={[1.65, 0.18, 0.06]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.72} flatShading />
+        </mesh>
+        <mesh position={[0, 0.65, -0.69]} rotation={[0, 0, -Math.PI / 4]}>
+          <boxGeometry args={[1.65, 0.18, 0.06]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.72} flatShading />
+        </mesh>
+        {/* Light trim border top */}
+        <mesh position={[0, 1.28, 0]}>
+          <boxGeometry args={[1.44, 0.12, 1.44]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.72} flatShading />
+        </mesh>
+        {/* Smaller crate stacked on top */}
+        <mesh position={[0.08, 1.72, -0.05]} rotation={[0, 0.28, 0]} castShadow>
+          <boxGeometry args={[0.88, 0.84, 0.88]} />
+          <meshStandardMaterial color="#e09a42" roughness={0.76} flatShading />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'fence') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Left & Right wooden posts */}
+        <mesh position={[-1.4, 0.72, 0]} castShadow>
+          <boxGeometry args={[0.28, 1.44, 0.28]} />
+          <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
+        </mesh>
+        <mesh position={[0, 0.72, 0]} castShadow>
+          <boxGeometry args={[0.26, 1.44, 0.26]} />
+          <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
+        </mesh>
+        <mesh position={[1.4, 0.72, 0]} castShadow>
+          <boxGeometry args={[0.28, 1.44, 0.28]} />
+          <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
+        </mesh>
+        {/* Warm bright ochre cross-rails */}
+        <mesh position={[0, 0.5, 0.08]} castShadow>
+          <boxGeometry args={[3.4, 0.22, 0.14]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+        </mesh>
+        <mesh position={[0, 1.04, 0.08]} castShadow>
+          <boxGeometry args={[3.4, 0.22, 0.14]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'tent') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Warm cream/tan A-frame explorer canvas tent */}
+        <mesh position={[0, 0.92, 0]} rotation={[0, Math.PI / 4, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.16, 1.55, 1.85, 4]} />
+          <meshStandardMaterial color={THEME.tentCanvas} roughness={0.86} flatShading />
+        </mesh>
+        {/* Terracotta-orange accent stripe */}
+        <mesh position={[0, 0.65, 0]} rotation={[0, Math.PI / 4, 0]}>
+          <cylinderGeometry args={[0.85, 1.25, 0.45, 4]} />
+          <meshStandardMaterial color={THEME.tentStripe} roughness={0.82} flatShading />
+        </mesh>
+        {/* Door flap with warm lantern glow */}
+        <mesh position={[0, 0.48, 0.98]}>
+          <coneGeometry args={[0.45, 0.95, 3]} />
+          <meshStandardMaterial
+            color="#874820"
+            emissive="#ff8822"
+            emissiveIntensity={0.45}
+            roughness={0.9}
+            flatShading
+          />
+        </mesh>
+        {/* Ridge pennant flag */}
+        <mesh position={[0, 2.02, 0]}>
+          <cylinderGeometry args={[0.04, 0.04, 0.5, 5]} />
+          <meshStandardMaterial color={THEME.crateWood} />
+        </mesh>
+        <mesh position={[0.24, 2.15, 0]}>
+          <boxGeometry args={[0.48, 0.24, 0.05]} />
+          <meshStandardMaterial color="#ff9d2e" roughness={0.6} />
+        </mesh>
+        {/* Glowing campfire beside the tent */}
+        {hasCampfire && (
+          <Campfire
+            position={[campfireSide * 1.48, 0, 0.92]}
+            nightFactorRef={nightFactorRef}
+          />
+        )}
+      </group>
+    );
+  }
+
+  if (kind === 'campGate') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Wide warm-wood Camp Gauntlet archway gate */}
+        <mesh position={[-2.25, 1.65, 0]} castShadow>
+          <boxGeometry args={[0.46, 3.3, 0.46]} />
+          <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
+        </mesh>
+        <mesh position={[2.25, 1.65, 0]} castShadow>
+          <boxGeometry args={[0.46, 3.3, 0.46]} />
+          <meshStandardMaterial color={THEME.fenceWood} roughness={0.82} flatShading />
+        </mesh>
+        {/* Overhead crossbar banner beam */}
+        <mesh position={[0, 3.1, 0]} castShadow>
+          <boxGeometry args={[5.2, 0.52, 0.42]} />
+          <meshStandardMaterial color={THEME.crateWood} roughness={0.78} flatShading />
+        </mesh>
+        {/* Bright golden bunting pennant flags signaling SMASH GAUNTLET */}
+        {[-1.5, -0.75, 0, 0.75, 1.5].map((px, idx) => (
+          <mesh key={px} position={[px, 2.66, 0.22]} rotation={[0, 0, Math.PI]}>
+            <coneGeometry args={[0.26, 0.5, 3]} />
+            <meshStandardMaterial
+              color={idx % 2 === 0 ? '#ffd23f' : '#ff7b29'}
+              emissive={idx % 2 === 0 ? '#ffaa00' : '#ff5500'}
+              emissiveIntensity={0.45}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+        {/* Breakable wooden gate cross-planks */}
+        <mesh position={[-0.95, 1.1, 0]} rotation={[0, 0, 0.08]} castShadow>
+          <boxGeometry args={[1.85, 0.92, 0.22]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+        </mesh>
+        <mesh position={[0.95, 1.1, 0]} rotation={[0, 0, -0.08]} castShadow>
+          <boxGeometry args={[1.85, 0.92, 0.22]} />
+          <meshStandardMaterial color={THEME.crateTrim} roughness={0.74} flatShading />
+        </mesh>
+        <mesh position={[0, 0.55, 0.14]} castShadow>
+          <boxGeometry args={[4.1, 0.26, 0.16]} />
+          <meshStandardMaterial color={THEME.crateWood} roughness={0.76} flatShading />
+        </mesh>
+        {/* Glowing hanging amber lanterns on both posts */}
+        <mesh position={[-2.25, 2.35, 0.36]}>
+          <boxGeometry args={[0.32, 0.42, 0.32]} />
+          <meshBasicMaterial color="#ffe47a" toneMapped={false} />
+        </mesh>
+        <mesh position={[2.25, 2.35, 0.36]}>
+          <boxGeometry args={[0.32, 0.42, 0.32]} />
+          <meshBasicMaterial color="#ffe47a" toneMapped={false} />
+        </mesh>
+        <pointLight color="#ffaa33" intensity={8} distance={13} decay={1.5} position={[0, 2.5, 0.6]} />
+      </group>
+    );
+  }
+
+  if (kind === 'sandstone') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Bright cracked yellow sandstone block */}
+        <mesh position={[0, 0.85, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.65, 1.7, 1.45]} />
+          <meshStandardMaterial color={THEME.sandstone} roughness={0.78} flatShading />
+        </mesh>
+        {/* Glowing yellow fracture seams signaling SMASHABLE */}
+        <mesh position={[0, 0.92, 0.74]} rotation={[0, 0, 0.45]}>
+          <boxGeometry args={[0.14, 1.55, 0.05]} />
+          <meshStandardMaterial color={THEME.sandstoneCrack} roughness={0.9} />
+        </mesh>
+        <mesh position={[-0.25, 0.7, 0.74]} rotation={[0, 0, -0.68]}>
+          <boxGeometry args={[0.12, 1.1, 0.05]} />
+          <meshStandardMaterial color={THEME.sandstoneCrack} roughness={0.9} />
+        </mesh>
+        <mesh position={[0.35, 1.25, 0.74]} rotation={[0, 0, -0.5]}>
+          <boxGeometry args={[0.1, 0.75, 0.05]} />
+          <meshStandardMaterial color="#fff3a8" roughness={0.6} />
+        </mesh>
+        <mesh position={[0, 1.72, 0]}>
+          <boxGeometry args={[1.4, 0.16, 1.22]} />
+          <meshStandardMaterial color="#f5ce63" roughness={0.74} flatShading />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'boulder' || kind === 'boulderGiant') {
+    const isGiant = kind === 'boulderGiant';
+    const r = isGiant ? 1.58 : 1.12;
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* High-speed ground warning marker strictly facing approaching rhino (+Z) */}
+        <HazardWarningStrip
+          width={isGiant ? 2.9 : 2.2}
+          zOffset={isGiant ? 1.5 : 1.05}
+          tone="crimson"
+          highSpeedRef={highSpeedRef}
+          nightFactorRef={nightFactorRef}
+        />
+        <group rotation={[0, innerRotY, 0]}>
+          <mesh
+            position={[0, r * 0.72, 0]}
+            rotation={[0.25, 0.6, 0.12]}
+            scale={[1.08, 0.88, 0.95]}
+            castShadow
+            receiveShadow>
+            <dodecahedronGeometry args={[r, 0]} />
+            <meshStandardMaterial
+              color={THEME.boulderDark}
+              roughness={0.86}
+              flatShading
+            />
+          </mesh>
+          {/* Darker angular rock shelf for stark hazard contrast */}
+          <mesh
+            position={[r * 0.42, r * 0.42, r * 0.2]}
+            rotation={[0.5, 0.2, 0.4]}
+            castShadow>
+            <dodecahedronGeometry args={[r * 0.56, 0]} />
+            <meshStandardMaterial
+              color={THEME.boulderDeep}
+              roughness={0.9}
+              flatShading
+            />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (kind === 'mud') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* High-speed ground warning marker ahead (+Z) of the mud pit */}
+        <HazardWarningStrip
+          width={3.1}
+          zOffset={1.65}
+          tone="amber"
+          highSpeedRef={highSpeedRef}
+          nightFactorRef={nightFactorRef}
+        />
+        {/* Raised dark earthy mud rim */}
+        <mesh position={[0, 0.05, 0]} scale={[1.15, 1, 0.85]} receiveShadow>
+          <cylinderGeometry args={[2.0, 2.2, 0.12, 10]} />
+          <meshStandardMaterial color={THEME.mudRim} roughness={0.92} flatShading />
+        </mesh>
+        {/* Glossy deep dark-brown hazard mud center */}
+        <mesh position={[0, 0.09, 0]} scale={[1.08, 1, 0.78]}>
+          <cylinderGeometry args={[1.65, 1.72, 0.08, 10]} />
+          <meshStandardMaterial
+            color={THEME.mudDark}
+            roughness={0.18}
+            metalness={0.12}
+          />
+        </mesh>
+        {/* Mud bubbles */}
+        <mesh position={[-0.65, 0.14, 0.25]}>
+          <sphereGeometry args={[0.18, 6, 5]} />
+          <meshStandardMaterial color="#3c2416" roughness={0.2} />
+        </mesh>
+        <mesh position={[0.72, 0.13, -0.3]}>
+          <sphereGeometry args={[0.14, 6, 5]} />
+          <meshStandardMaterial color="#3c2416" roughness={0.2} />
+        </mesh>
+        <mesh position={[0.1, 0.13, 0.42]}>
+          <sphereGeometry args={[0.12, 6, 5]} />
+          <meshStandardMaterial color="#4a2c1b" roughness={0.2} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'barricade') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Dark scorched-timber crossbar frame */}
+        <mesh position={[-1.25, 0.65, 0]} castShadow>
+          <boxGeometry args={[0.3, 1.3, 0.34]} />
+          <meshStandardMaterial color={THEME.spikeWood} roughness={0.85} flatShading />
+        </mesh>
+        <mesh position={[1.25, 0.65, 0]} castShadow>
+          <boxGeometry args={[0.3, 1.3, 0.34]} />
+          <meshStandardMaterial color={THEME.spikeWood} roughness={0.85} flatShading />
+        </mesh>
+        <mesh position={[0, 0.52, 0]} castShadow>
+          <boxGeometry args={[3.0, 0.34, 0.28]} />
+          <meshStandardMaterial color={THEME.spikeWood} roughness={0.8} flatShading />
+        </mesh>
+        <mesh position={[0, 0.92, 0]} castShadow>
+          <boxGeometry args={[3.0, 0.26, 0.26]} />
+          <meshStandardMaterial color="#382d30" roughness={0.78} flatShading />
+        </mesh>
+        {/* Sharp iron spikes with dark crimson warning tips */}
+        {[-1.05, -0.52, 0, 0.52, 1.05].map((sx) => (
+          <group key={sx} position={[sx, 1.08, 0]}>
+            <mesh position={[0, 0.28, 0]} castShadow>
+              <coneGeometry args={[0.13, 0.62, 4]} />
+              <meshStandardMaterial color="#25282c" roughness={0.45} metalness={0.5} flatShading />
+            </mesh>
+            <mesh position={[0, 0.48, 0]}>
+              <coneGeometry args={[0.08, 0.26, 4]} />
+              <meshStandardMaterial
+                color={THEME.spikeTip}
+                emissive="#7a1515"
+                emissiveIntensity={0.4}
+                roughness={0.4}
+                flatShading
+              />
+            </mesh>
+          </group>
+        ))}
+        {/* Forward spikes facing approaching rhino (+Z) */}
+        {[-0.85, 0, 0.85].map((sx) => (
+          <mesh
+            key={`f-${sx}`}
+            position={[sx, 0.55, 0.44]}
+            rotation={[Math.PI / 2, 0, 0]}
+            castShadow>
+            <coneGeometry args={[0.11, 0.66, 4]} />
+            <meshStandardMaterial color={THEME.spikeTip} roughness={0.45} flatShading />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+
+  if (kind === 'ramp') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Angled wooden ramp wedge facing +Z (rhino runs up from +Z toward -Z!) */}
+        <mesh
+          position={[0, 0.46, 0]}
+          rotation={[0.32, 0, 0]}
+          castShadow
+          receiveShadow>
+          <boxGeometry args={[2.55, 0.22, 3.3]} />
+          <meshStandardMaterial color={THEME.rampWood} roughness={0.72} flatShading />
+        </mesh>
+        {/* Solid support struts under the tall (-Z) lip */}
+        <mesh position={[-1.08, 0.42, -1.25]} castShadow>
+          <boxGeometry args={[0.24, 0.86, 0.34]} />
+          <meshStandardMaterial color="#a66424" roughness={0.84} flatShading />
+        </mesh>
+        <mesh position={[1.08, 0.42, -1.25]} castShadow>
+          <boxGeometry args={[0.24, 0.86, 0.34]} />
+          <meshStandardMaterial color="#a66424" roughness={0.84} flatShading />
+        </mesh>
+        {/* Glowing golden chevron stripes guiding the eye */}
+        <mesh position={[0, 0.6, 0.6]} rotation={[-Math.PI / 2 + 0.32, 0, 0]}>
+          <planeGeometry args={[1.9, 0.36]} />
+          <meshStandardMaterial
+            color={THEME.rampArrow}
+            emissive="#ffbb22"
+            emissiveIntensity={0.7}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh position={[0, 0.88, -0.25]} rotation={[-Math.PI / 2 + 0.32, 0, 0]}>
+          <planeGeometry args={[1.9, 0.36]} />
+          <meshStandardMaterial
+            color={THEME.rampArrow}
+            emissive="#ffbb22"
+            emissiveIntensity={0.9}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh position={[0, 1.15, -1.05]} rotation={[-Math.PI / 2 + 0.32, 0, 0]}>
+          <planeGeometry args={[1.9, 0.32]} />
+          <meshStandardMaterial
+            color="#fff099"
+            emissive="#ffbb22"
+            emissiveIntensity={1.15}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+    );
+  }
+
+  // kind === 'fruit': glowing floating golden savanna fruit!
+  return (
+    <group>
+      <group ref={fruitRef} position={[0, 1.25, 0]}>
+        <mesh castShadow>
+          <octahedronGeometry args={[0.58, 1]} />
+          <meshStandardMaterial
+            color={THEME.fruitGold}
+            emissive="#ffaa00"
+            emissiveIntensity={1.65}
+            roughness={0.25}
+            metalness={0.35}
+            flatShading
+            toneMapped={false}
+          />
+        </mesh>
+        {/* Emerald leaf crown */}
+        <mesh position={[0, 0.56, 0]} rotation={[0.25, 0.4, 0.4]}>
+          <boxGeometry args={[0.42, 0.14, 0.18]} />
+          <meshStandardMaterial color={THEME.fruitLeaf} roughness={0.6} flatShading />
+        </mesh>
+        <mesh position={[0.14, 0.54, 0.08]} rotation={[-0.25, 1.2, -0.4]}>
+          <boxGeometry args={[0.36, 0.12, 0.16]} />
+          <meshStandardMaterial color="#59c95f" roughness={0.6} flatShading />
+        </mesh>
+        {/* Pulsing golden aura ring */}
+        <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.82, 0.06, 6, 16]} />
+          <meshBasicMaterial color="#ffe57a" toneMapped={false} />
+        </mesh>
+      </group>
+    </group>
+  );
+}

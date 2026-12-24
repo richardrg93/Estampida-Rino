@@ -1,0 +1,2333 @@
+import {Canvas, useFrame, useThree} from '@react-three/fiber';
+import {Bloom, EffectComposer} from '@react-three/postprocessing';
+import {CuboidCollider, Physics, RigidBody} from '@react-three/rapier';
+import type {MutableRefObject} from 'react';
+import React, {
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import * as THREE from 'three';
+import {
+  AcaciaTree,
+  ObstacleMesh,
+  RedCliff,
+  RhinoModel,
+  createDirtTexture,
+  createDynamicSkyMaterial,
+  createSavannaGrassTexture,
+  createSeededRng,
+  type RhinoAnimRefs,
+} from './components/SavannaModels';
+import {getConfig, THEME} from './constants';
+import {type InputSnapshot, useInput} from './input';
+import {approach, shapeAxis, type TouchState} from './TouchControls';
+import type {
+  DayPhase,
+  FloatingPopup,
+  ObstacleKind,
+  RunnerHudSnapshot,
+  RunnerObstacle,
+} from './types';
+import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
+
+declare interface PlaygroundWindow extends Window {
+  __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
+  __PLAYGROUND_WRAP_WEBGL_RENDERER__?: unknown;
+}
+
+const INITIAL_CAMERA = {
+  fov: getConfig('fov'),
+  near: 0.2,
+  far: 240,
+  position: [
+    getConfig('cameraX'),
+    getConfig('cameraY'),
+    getConfig('cameraZ'),
+  ] as [number, number, number],
+};
+
+const CHUNK_LEN = 28;
+const CHUNK_COUNT = 7;
+const TOTAL_ROAD_LEN = CHUNK_LEN * CHUNK_COUNT;
+const DEBRIS_MAX = 190;
+const DUST_MAX = 140;
+const SPEEDLINE_MAX = 52;
+const MOTE_MAX = 60;
+const STAR_COUNT = 120;
+const LANE_X = [-3.6, 0, 3.6] as const;
+
+// Pre-allocated scratch objects (zero allocations in useFrame)
+const _camDesired = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _sunFocus = new THREE.Vector3();
+const _popupProj = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+// Pre-allocated day / sunset / twilight palettes (loops cleanly every 1500m)
+const PALETTE = {
+  day: {
+    skyTop: new THREE.Color('#4d9ee0'),
+    skyMid: new THREE.Color('#8ec3ea'),
+    skyHorizon: new THREE.Color('#f5cb86'),
+    fog: new THREE.Color('#f3c681'),
+    ambient: new THREE.Color('#ffebd0'),
+    ambientInt: 1.55,
+    sun: new THREE.Color('#fff3cf'),
+    sunInt: 3.4,
+    sunPos: new THREE.Vector3(14, 28, 12),
+    hemiSky: new THREE.Color('#ffe4b5'),
+    hemiGround: new THREE.Color('#b66c3c'),
+    hemiInt: 1.2,
+    disc: new THREE.Color('#fff3ba'),
+    halo: new THREE.Color('#ffd27a'),
+    discY: 28,
+    mote: new THREE.Color('#fff1be'),
+  },
+  sunset: {
+    skyTop: new THREE.Color('#3b2c68'),
+    skyMid: new THREE.Color('#d95b43'),
+    skyHorizon: new THREE.Color('#ffaa55'),
+    fog: new THREE.Color('#e07b4f'),
+    ambient: new THREE.Color('#ffc491'),
+    ambientInt: 1.38,
+    sun: new THREE.Color('#ff9648'),
+    sunInt: 3.15,
+    sunPos: new THREE.Vector3(-12, 13, -18),
+    hemiSky: new THREE.Color('#ff9c6e'),
+    hemiGround: new THREE.Color('#70362a'),
+    hemiInt: 1.12,
+    disc: new THREE.Color('#ffb85c'),
+    halo: new THREE.Color('#ff6e30'),
+    discY: 16,
+    mote: new THREE.Color('#ffcf86'),
+  },
+  twilight: {
+    skyTop: new THREE.Color('#131b42'),
+    skyMid: new THREE.Color('#273573'),
+    skyHorizon: new THREE.Color('#5a4685'),
+    fog: new THREE.Color('#2b3263'),
+    ambient: new THREE.Color('#95a8e8'),
+    ambientInt: 1.12,
+    sun: new THREE.Color('#c8dcff'),
+    sunInt: 2.35,
+    sunPos: new THREE.Vector3(-10, 22, 8),
+    hemiSky: new THREE.Color('#6a82d1'),
+    hemiGround: new THREE.Color('#31284a'),
+    hemiInt: 1.05,
+    disc: new THREE.Color('#eef4ff'),
+    halo: new THREE.Color('#9bbaff'),
+    discY: 32,
+    mote: new THREE.Color('#ffe08c'),
+  },
+};
+
+const _tmpTop = new THREE.Color();
+const _tmpMid = new THREE.Color();
+const _tmpHor = new THREE.Color();
+const _tmpFog = new THREE.Color();
+const _tmpAmb = new THREE.Color();
+const _tmpSun = new THREE.Color();
+const _tmpHemiSky = new THREE.Color();
+const _tmpHemiGnd = new THREE.Color();
+const _tmpDisc = new THREE.Color();
+const _tmpHalo = new THREE.Color();
+const _tmpMote = new THREE.Color();
+
+interface DebrisParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+  color: THREE.Color;
+}
+
+interface DustParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+  color: THREE.Color;
+}
+
+interface SpeedLine {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  len: number;
+}
+
+interface SceneryChunkData {
+  id: number;
+  trees: Array<{x: number; z: number; scale: number; rotY: number; tint: string}>;
+  cliffs: Array<{x: number; z: number; sx: number; sy: number; sz: number; rotY: number}>;
+  tufts: Array<{x: number; z: number; scale: number; rotY: number}>;
+  rocks: Array<{x: number; z: number; scale: number; rotY: number}>;
+}
+
+interface SceneProps {
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+  inputRef: MutableRefObject<InputSnapshot>;
+  touchRef: MutableRefObject<TouchState>;
+  gameStateRef: MutableRefObject<GameState>;
+  isPausedOverlay: boolean;
+  assistOnRef: MutableRefObject<boolean>;
+  bestScoreRef: MutableRefObject<number>;
+  onHudUpdate: (snap: RunnerHudSnapshot) => void;
+  onSpawnPopup: (popup: FloatingPopup) => void;
+  onTogglePause: () => void;
+  onToggleSfxMute: () => void;
+}
+
+function buildSceneryChunks(): SceneryChunkData[] {
+  const rng = createSeededRng(202612);
+  const chunks: SceneryChunkData[] = [];
+  for (let c = 0; c < CHUNK_COUNT; c++) {
+    const trees: SceneryChunkData['trees'] = [];
+    const cliffs: SceneryChunkData['cliffs'] = [];
+    const tufts: SceneryChunkData['tufts'] = [];
+    const rocks: SceneryChunkData['rocks'] = [];
+
+    for (let side = -1; side <= 1; side += 2) {
+      const count = 2 + (rng() > 0.45 ? 1 : 0);
+      for (let i = 0; i < count; i++) {
+        trees.push({
+          x: side * (9.2 + rng() * 9.5),
+          z: -CHUNK_LEN * 0.45 + (i / count) * CHUNK_LEN + (rng() - 0.5) * 5,
+          scale: 0.78 + rng() * 0.52,
+          rotY: rng() * Math.PI * 2,
+          tint: rng() > 0.45 ? THEME.acaciaLeaf : THEME.acaciaLeafAlt,
+        });
+      }
+
+      if (rng() > 0.25) {
+        cliffs.push({
+          x: side * (22 + rng() * 8),
+          z: (rng() - 0.5) * 14,
+          sx: 0.85 + rng() * 0.85,
+          sy: 0.7 + rng() * 1.15,
+          sz: 0.9 + rng() * 0.9,
+          rotY: (rng() - 0.5) * 0.45,
+        });
+      }
+
+      for (let g = 0; g < 8; g++) {
+        tufts.push({
+          x: side * (6.3 + rng() * 6.5),
+          z: (rng() - 0.5) * CHUNK_LEN,
+          scale: 0.65 + rng() * 0.9,
+          rotY: rng() * Math.PI,
+        });
+      }
+
+      for (let r = 0; r < 3; r++) {
+        rocks.push({
+          x: side * (7.1 + rng() * 4.2),
+          z: (rng() - 0.5) * CHUNK_LEN,
+          scale: 0.35 + rng() * 0.55,
+          rotY: rng() * Math.PI * 2,
+        });
+      }
+    }
+
+    chunks.push({id: c, trees, cliffs, tufts, rocks});
+  }
+  return chunks;
+}
+
+function getObstacleBounds(kind: ObstacleKind, scale = 1) {
+  switch (kind) {
+    case 'crate':
+      return {halfW: 0.78 * scale, halfH: 1.05 * scale, halfD: 0.78 * scale};
+    case 'fence':
+      return {halfW: 1.7 * scale, halfH: 0.9 * scale, halfD: 0.35 * scale};
+    case 'tent':
+      return {halfW: 1.25 * scale, halfH: 1.15 * scale, halfD: 1.2 * scale};
+    case 'campGate':
+      return {halfW: 2.35 * scale, halfH: 1.5 * scale, halfD: 0.55 * scale};
+    case 'sandstone':
+      return {halfW: 0.95 * scale, halfH: 1.05 * scale, halfD: 0.85 * scale};
+    case 'boulder':
+      return {halfW: 0.92 * scale, halfH: 1.05 * scale, halfD: 0.92 * scale};
+    case 'boulderGiant':
+      return {halfW: 1.32 * scale, halfH: 1.55 * scale, halfD: 1.25 * scale};
+    case 'mud':
+      return {halfW: 1.72 * scale, halfH: 0.25 * scale, halfD: 1.28 * scale};
+    case 'barricade':
+      return {halfW: 1.48 * scale, halfH: 1.1 * scale, halfD: 0.45 * scale};
+    case 'ramp':
+      return {halfW: 1.28 * scale, halfH: 0.9 * scale, halfD: 1.6 * scale};
+    case 'fruit':
+      return {halfW: 0.95, halfH: 1.08, halfD: 0.95};
+  }
+}
+
+function isDestructible(kind: ObstacleKind): boolean {
+  return (
+    kind === 'crate' ||
+    kind === 'fence' ||
+    kind === 'tent' ||
+    kind === 'campGate' ||
+    kind === 'sandstone'
+  );
+}
+
+function isLargeStructure(kind: ObstacleKind): boolean {
+  return (
+    kind === 'tent' ||
+    kind === 'campGate' ||
+    kind === 'sandstone' ||
+    kind === 'boulderGiant' ||
+    kind === 'barricade'
+  );
+}
+
+function isHazard(kind: ObstacleKind): boolean {
+  return (
+    kind === 'boulder' ||
+    kind === 'boulderGiant' ||
+    kind === 'mud' ||
+    kind === 'barricade'
+  );
+}
+
+function getDebrisColors(kind: ObstacleKind): string[] {
+  switch (kind) {
+    case 'crate':
+    case 'fence':
+      return ['#d18a3f', '#f0b662', '#a86327'];
+    case 'campGate':
+      return ['#d18a3f', '#ffd23f', '#ff7b29', '#a86327'];
+    case 'tent':
+      return ['#f1d299', '#d46a2c', '#ff9d2e'];
+    case 'sandstone':
+      return ['#ebb845', '#fff099', '#c48625'];
+    case 'boulder':
+    case 'boulderGiant':
+      return ['#4c525c', '#353940', '#69707a'];
+    case 'barricade':
+      return ['#3d3336', '#c9382e', '#695246'];
+    case 'mud':
+      return ['#3d2518', '#2c1a11', '#5c3823'];
+    case 'fruit':
+      return ['#ffcf3d', '#fff199', '#3fa34d'];
+    default:
+      return ['#d18a3f', '#f0b662'];
+  }
+}
+
+/** Smoothly evaluates day -> sunset -> twilight cycling cleanly every 1500m. */
+function computeLightingCycle(distance: number): {
+  from: typeof PALETTE.day;
+  to: typeof PALETTE.day;
+  t: number;
+  nightFactor: number;
+  phase: DayPhase;
+} {
+  const cycle = ((distance % 1500) + 1500) % 1500;
+  // 0..380 pure sunny day, 380..540 transition to sunset
+  if (cycle < 380) {
+    return {from: PALETTE.day, to: PALETTE.day, t: 0, nightFactor: 0, phase: 'day'};
+  }
+  if (cycle < 540) {
+    const t = THREE.MathUtils.smoothstep(cycle, 380, 540);
+    return {
+      from: PALETTE.day,
+      to: PALETTE.sunset,
+      t,
+      nightFactor: t * 0.55,
+      phase: t > 0.5 ? 'sunset' : 'day',
+    };
+  }
+  // 540..880 warm orange sunset, 880..1040 transition to twilight
+  if (cycle < 880) {
+    return {
+      from: PALETTE.sunset,
+      to: PALETTE.sunset,
+      t: 0,
+      nightFactor: 0.55,
+      phase: 'sunset',
+    };
+  }
+  if (cycle < 1040) {
+    const t = THREE.MathUtils.smoothstep(cycle, 880, 1040);
+    return {
+      from: PALETTE.sunset,
+      to: PALETTE.twilight,
+      t,
+      nightFactor: 0.55 + t * 0.45,
+      phase: t > 0.5 ? 'twilight' : 'sunset',
+    };
+  }
+  // 1040..1360 glowing twilight night, 1360..1500 dawn back to sunny savanna
+  if (cycle < 1360) {
+    return {
+      from: PALETTE.twilight,
+      to: PALETTE.twilight,
+      t: 0,
+      nightFactor: 1.0,
+      phase: 'twilight',
+    };
+  }
+  const t = THREE.MathUtils.smoothstep(cycle, 1360, 1500);
+  return {
+    from: PALETTE.twilight,
+    to: PALETTE.day,
+    t,
+    nightFactor: 1.0 - t,
+    phase: t > 0.5 ? 'day' : 'twilight',
+  };
+}
+
+function Scene({
+  gameState,
+  setGameState,
+  inputRef,
+  touchRef,
+  gameStateRef,
+  isPausedOverlay,
+  assistOnRef,
+  bestScoreRef,
+  onHudUpdate,
+  onSpawnPopup,
+  onTogglePause,
+  onToggleSfxMute,
+}: SceneProps) {
+  const {camera, size, scene} = useThree();
+  const dirtTex = useMemo(() => createDirtTexture(), []);
+  const grassTex = useMemo(() => createSavannaGrassTexture(), []);
+  const skyMaterial = useMemo(() => createDynamicSkyMaterial(), []);
+  const sceneryData = useMemo(() => buildSceneryChunks(), []);
+
+  const mountains = useMemo(() => {
+    const rng = createSeededRng(9917);
+    const items: Array<{x: number; z: number; r: number; h: number; color: string}> = [];
+    for (let i = 0; i < 18; i++) {
+      const angle = Math.PI * 0.92 + (i / 17) * Math.PI * 1.16;
+      const dist = 128 + rng() * 24;
+      items.push({
+        x: Math.cos(angle) * dist,
+        z: Math.sin(angle) * dist,
+        r: 16 + rng() * 18,
+        h: 20 + rng() * 28,
+        color: rng() > 0.5 ? '#cc8a5e' : '#b8764c',
+      });
+    }
+    return items;
+  }, []);
+
+  const starGeo = useMemo(() => {
+    const rng = createSeededRng(7741);
+    const positions = new Float32Array(STAR_COUNT * 3);
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const theta = Math.PI * 0.95 + rng() * Math.PI * 1.1;
+      const phi = 0.25 + rng() * 1.1;
+      const r = 172;
+      positions[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
+      positions[i * 3 + 1] = Math.max(18, Math.sin(phi) * r);
+      positions[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    return geo;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      dirtTex.dispose();
+      grassTex.dispose();
+      skyMaterial.dispose();
+      starGeo.dispose();
+    };
+  }, [dirtTex, grassTex, skyMaterial, starGeo]);
+
+  // Dynamic lighting & sky refs
+  const ambientRef = useRef<THREE.AmbientLight>(null);
+  const sunLightRef = useRef<THREE.DirectionalLight>(null);
+  const hemiRef = useRef<THREE.HemisphereLight>(null);
+  const fogRef = useRef<THREE.Fog>(null);
+  const discGroupRef = useRef<THREE.Group>(null);
+  const discMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const starMatRef = useRef<THREE.PointsMaterial>(null);
+  const moteMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const landingRingRef = useRef<THREE.Mesh>(null);
+  const landingRingMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  // Shared mutable intensity refs read by campfires & hazard warning strips
+  const nightFactorRef = useRef(0);
+  const highSpeedRef = useRef(0);
+
+  // Mutable obstacle list rendered as stable React slots driven by refs
+  const [obstaclesState, setObstaclesState] = useState<RunnerObstacle[]>([]);
+  const obstacleRefs = useRef<Map<number, THREE.Group>>(new Map());
+  const obstaclesDataRef = useRef<RunnerObstacle[]>([]);
+  const nextObsIdRef = useRef(1);
+  const nextPopupIdRef = useRef(1);
+  const nextWaveZRef = useRef(-38);
+  const waveCountRef = useRef(0);
+  const nextMilestoneDistRef = useRef(getConfig('gauntletInterval'));
+
+  // Scenery chunk refs
+  const chunkRefs = useRef<Array<THREE.Group | null>>([]);
+  const chunkZRef = useRef<number[]>(
+    Array.from({length: CHUNK_COUNT}, (_, i) => 16 - i * CHUNK_LEN),
+  );
+
+  // Rhino animation & shadow refs
+  const rhinoAnimRefs = useRef<RhinoAnimRefs>({
+    root: null,
+    body: null,
+    head: null,
+    legFL: null,
+    legFR: null,
+    legBL: null,
+    legBR: null,
+    earL: null,
+    earR: null,
+    tail: null,
+    aura: null,
+    hornMain: null,
+    hornSmall: null,
+    bodyMat: null,
+    darkMat: null,
+    light: null,
+  });
+  const shadowRef = useRef<THREE.Mesh>(null);
+
+  // Instanced VFX pools
+  const debrisMeshRef = useRef<THREE.InstancedMesh>(null);
+  const dustMeshRef = useRef<THREE.InstancedMesh>(null);
+  const speedLineMeshRef = useRef<THREE.InstancedMesh>(null);
+  const moteMeshRef = useRef<THREE.InstancedMesh>(null);
+
+  const debrisPool = useRef<DebrisParticle[]>(
+    Array.from({length: DEBRIS_MAX}, () => ({
+      active: false,
+      x: 0,
+      y: -10,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      vrx: 0,
+      vry: 0,
+      vrz: 0,
+      scale: 0,
+      life: 0,
+      maxLife: 1,
+      color: new THREE.Color('#d18a3f'),
+    })),
+  );
+  const debrisCursor = useRef(0);
+
+  const dustPool = useRef<DustParticle[]>(
+    Array.from({length: DUST_MAX}, () => ({
+      active: false,
+      x: 0,
+      y: -10,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      scale: 0,
+      life: 0,
+      maxLife: 0.5,
+      color: new THREE.Color('#e6bc82'),
+    })),
+  );
+  const dustCursor = useRef(0);
+
+  const speedLines = useRef<SpeedLine[]>(
+    Array.from({length: SPEEDLINE_MAX}, (_, i) => ({
+      x: (i % 2 === 0 ? -1 : 1) * (4.2 + (i % 7) * 0.9),
+      y: 0.8 + (i % 5) * 1.1,
+      z: -i * 2.2,
+      speed: 52 + (i % 4) * 12,
+      len: 4.5 + (i % 3) * 2.5,
+    })),
+  );
+
+  const motes = useMemo(() => {
+    const rng = createSeededRng(5512);
+    return Array.from({length: MOTE_MAX}, () => ({
+      x: (rng() - 0.5) * 26,
+      y: 0.6 + rng() * 6.5,
+      z: 8 - rng() * 88,
+      speed: 0.4 + rng() * 0.9,
+      phase: rng() * Math.PI * 2,
+      scale: 0.06 + rng() * 0.08,
+    }));
+  }, []);
+
+  // Core simulation ref (never setState inside continuous loops)
+  const simRef = useRef({
+    rhinoX: 0,
+    rhinoY: 0,
+    rhinoVy: 0,
+    steerSmoothed: 0,
+    grounded: true,
+    coyoteTimer: 0,
+    jumpBuffer: 0,
+    squashY: 1,
+    speed: getConfig('baseSpeed'),
+    distance: 0,
+    scoreFloat: 0,
+    hearts: getConfig('startingLives'),
+    maxHearts: getConfig('startingLives'),
+    invulnTimer: 0,
+    combo: 1,
+    comboTimer: 0,
+    fury: 0,
+    stampedeActive: false,
+    stampedeTimer: 0,
+    surgeTimer: 0,
+    dayPhase: 'day' as DayPhase,
+    landingRingTime: 0,
+    landingRingX: 0,
+    stridePhase: 0,
+    lastStompHalf: 0,
+    shakeTime: 0,
+    shakeAmp: 0,
+    hitStop: 0,
+    smashedCount: 0,
+    countdown: 1.5,
+    wasJumpPressed: false,
+    wasStampedePressed: false,
+    wasCancelPressed: false,
+    wasMutePressed: false,
+    lastJumpTap: 0,
+    lastStampedeTap: 0,
+    toastText: '',
+    toastTone: 'gold' as RunnerHudSnapshot['toastTone'],
+    toastSeq: 0,
+    hudPushTimer: 0,
+    ended: false,
+    currentFov: getConfig('fov'),
+  });
+
+  // Helper: project world coordinate to viewport percentage & emit HTML floating popup
+  const emitWorldPopup = useCallback(
+    (
+      wx: number,
+      wy: number,
+      wz: number,
+      text: string,
+      tone: FloatingPopup['tone'],
+      subText?: string,
+    ) => {
+      _popupProj.set(wx, wy, wz).project(camera);
+      const xPct = THREE.MathUtils.clamp((_popupProj.x * 0.5 + 0.5) * 100, 14, 86);
+      const yPct = THREE.MathUtils.clamp((-_popupProj.y * 0.5 + 0.5) * 100, 20, 70);
+      onSpawnPopup({
+        id: nextPopupIdRef.current++,
+        text,
+        subText,
+        xPct,
+        yPct,
+        tone,
+      });
+    },
+    [camera, onSpawnPopup],
+  );
+
+  // Helper: spawn low-poly flying debris chunks
+  const spawnDebris = useCallback(
+    (x: number, y: number, z: number, kind: ObstacleKind, count: number, power = 1) => {
+      const palette = getDebrisColors(kind);
+      const pool = debrisPool.current;
+      for (let i = 0; i < count; i++) {
+        const idx = debrisCursor.current % DEBRIS_MAX;
+        debrisCursor.current++;
+        const p = pool[idx];
+        const angle = Math.random() * Math.PI * 2;
+        const spread = (3.8 + Math.random() * 8.8) * power;
+        p.active = true;
+        p.x = x + (Math.random() - 0.5) * 1.2;
+        p.y = y + 0.35 + Math.random() * 0.9;
+        p.z = z + (Math.random() - 0.5) * 0.7;
+        p.vx = Math.cos(angle) * spread;
+        p.vy = (4.8 + Math.random() * 7.8) * power;
+        p.vz = Math.sin(angle) * spread * 0.55 - (8 + Math.random() * 10);
+        p.rx = Math.random() * Math.PI;
+        p.ry = Math.random() * Math.PI;
+        p.rz = Math.random() * Math.PI;
+        p.vrx = (Math.random() - 0.5) * 15;
+        p.vry = (Math.random() - 0.5) * 15;
+        p.vrz = (Math.random() - 0.5) * 15;
+        p.scale = 0.24 + Math.random() * 0.34;
+        p.life = 0;
+        p.maxLife = 0.72 + Math.random() * 0.45;
+        p.color.set(palette[i % palette.length]);
+      }
+    },
+    [],
+  );
+
+  // Helper: spawn dust / splash / golden spark puffs
+  const spawnDust = useCallback(
+    (
+      x: number,
+      y: number,
+      z: number,
+      count: number,
+      hexColor: string,
+      speedMult = 1,
+      scaleMult = 1,
+    ) => {
+      const pool = dustPool.current;
+      for (let i = 0; i < count; i++) {
+        const idx = dustCursor.current % DUST_MAX;
+        dustCursor.current++;
+        const p = pool[idx];
+        const angle = Math.random() * Math.PI * 2;
+        const radial = (0.5 + Math.random() * 2.8) * speedMult;
+        p.active = true;
+        p.x = x + Math.cos(angle) * (0.35 + Math.random() * 0.55);
+        p.y = y + 0.14 + Math.random() * 0.22;
+        p.z = z + Math.sin(angle) * 0.45;
+        p.vx = Math.cos(angle) * radial * 1.15;
+        p.vy = (1.1 + Math.random() * 2.6) * speedMult;
+        p.vz = Math.sin(angle) * radial * 0.65 + (2.5 + Math.random() * 4.5) * speedMult;
+        p.scale = (0.24 + Math.random() * 0.3) * scaleMult;
+        p.life = 0;
+        p.maxLife = 0.4 + Math.random() * 0.34;
+        p.color.set(hexColor);
+      }
+    },
+    [],
+  );
+
+  const pushToast = (text: string, tone: RunnerHudSnapshot['toastTone']) => {
+    const s = simRef.current;
+    s.toastText = text;
+    s.toastTone = tone;
+    s.toastSeq++;
+  };
+
+  const pushHud = useCallback(
+    (countdownText: string) => {
+      const s = simRef.current;
+      const intScore = Math.floor(s.scoreFloat);
+      if (intScore > bestScoreRef.current) {
+        bestScoreRef.current = intScore;
+      }
+      onHudUpdate({
+        score: intScore,
+        distance: Math.floor(s.distance),
+        bestScore: bestScoreRef.current,
+        hearts: s.hearts,
+        maxHearts: s.maxHearts,
+        combo: s.combo,
+        comboTimerNorm:
+          s.combo > 1
+            ? Math.max(0, Math.min(1, s.comboTimer / getConfig('comboWindow')))
+            : 0,
+        fury: Math.max(0, Math.min(100, Math.round(s.fury))),
+        stampedeActive: s.stampedeActive,
+        stampedeTimerNorm: s.stampedeActive
+          ? Math.max(0, Math.min(1, s.stampedeTimer / getConfig('stampedeDuration')))
+          : 0,
+        surgeActive: s.surgeTimer > 0,
+        dayPhase: s.dayPhase,
+        countdownText,
+        toastText: s.toastText,
+        toastTone: s.toastTone,
+        toastSeq: s.toastSeq,
+        smashedCount: s.smashedCount,
+      });
+    },
+    [bestScoreRef, onHudUpdate],
+  );
+
+  const makeObs = useCallback(
+    (
+      kind: ObstacleKind,
+      x: number,
+      z: number,
+      scale = 1,
+      extra?: Partial<RunnerObstacle>,
+    ): RunnerObstacle => {
+      const bounds = getObstacleBounds(kind, scale);
+      return {
+        id: nextObsIdRef.current++,
+        kind,
+        x,
+        y: 0,
+        z,
+        halfW: bounds.halfW,
+        halfH: bounds.halfH,
+        halfD: bounds.halfD,
+        rotY: kind === 'boulder' || kind === 'boulderGiant' ? Math.random() * Math.PI * 2 : 0,
+        scale,
+        smashed: false,
+        hitPlayer: false,
+        hasCampfire: kind === 'tent',
+        campfireSide: x < 0 ? 1 : -1,
+        ...extra,
+      };
+    },
+    [],
+  );
+
+  // Every 400m Milestone: "Breakable Camp Gauntlet" lined up for massive combo chains!
+  const spawnCampGauntlet = useCallback(
+    (zStart: number, milestoneDist: number): number => {
+      const added: RunnerObstacle[] = [];
+      // Entry archway gate + flanking glowing tents & crates
+      added.push(makeObs('campGate', 0, zStart, 1, {gauntletStart: true}));
+      added.push(makeObs('tent', -3.9, zStart - 6));
+      added.push(makeObs('crate', 0, zStart - 6));
+      added.push(makeObs('tent', 3.9, zStart - 6));
+
+      // Row 2: wall of smashable wooden fences + golden fruit
+      added.push(makeObs('fence', -3.2, zStart - 13));
+      added.push(makeObs('fence', 3.2, zStart - 13));
+      added.push(makeObs('fruit', 0, zStart - 13));
+
+      // Row 3: crates & cracked sandstone bonus smash corridor
+      added.push(makeObs('sandstone', -3.6, zStart - 20));
+      added.push(makeObs('crate', 0, zStart - 20));
+      added.push(makeObs('sandstone', 3.6, zStart - 20));
+      added.push(makeObs('fruit', -3.6, zStart - 25));
+      added.push(makeObs('fruit', 3.6, zStart - 25));
+
+      // Row 4: explorer camp tents with glowing campfires!
+      added.push(makeObs('tent', -3.6, zStart - 30));
+      added.push(makeObs('fence', 0, zStart - 30));
+      added.push(makeObs('tent', 3.6, zStart - 30));
+
+      // Exit archway triggering brief Surge Speed Boost
+      const zEnd = zStart - 38;
+      added.push(makeObs('campGate', 0, zEnd, 1.05, {gauntletEnd: true}));
+      added.push(makeObs('fruit', 0, zEnd - 5));
+
+      obstaclesDataRef.current.push(...added);
+      setObstaclesState([...obstaclesDataRef.current]);
+      pushToast(`¡CAMPAMENTO ${milestoneDist}m!`, 'gold');
+      return zEnd - 22;
+    },
+    [makeObs],
+  );
+
+  // Curated fair wave generator (always guarantees >= 1 safe lane or ramp path)
+  const spawnWave = useCallback(
+    (zBase: number) => {
+      const s = simRef.current;
+      const waveIdx = waveCountRef.current++;
+      const added: RunnerObstacle[] = [];
+
+      const destrPool: ObstacleKind[] = ['crate', 'fence', 'tent', 'sandstone'];
+      const pickDestr = () => destrPool[Math.floor(Math.random() * destrPool.length)];
+      const hazPool: ObstacleKind[] =
+        s.distance > 180
+          ? ['boulder', 'mud', 'barricade', 'boulderGiant']
+          : ['boulder', 'mud', 'barricade'];
+      const pickHaz = () => hazPool[Math.floor(Math.random() * hazPool.length)];
+
+      if (waveIdx === 0) {
+        added.push(makeObs('crate', 0, zBase));
+        added.push(makeObs('fruit', 0, zBase - 5));
+        added.push(makeObs('fence', -3.6, zBase - 9));
+        added.push(makeObs('tent', 3.6, zBase - 9));
+      } else if (waveIdx === 1) {
+        added.push(makeObs('sandstone', -3.6, zBase));
+        added.push(makeObs('boulder', 3.6, zBase));
+        added.push(makeObs('fruit', -3.6, zBase - 4.5));
+      } else {
+        const roll = Math.random();
+        if (roll < 0.22) {
+          const rampLane = Math.floor(Math.random() * 3);
+          added.push(makeObs('ramp', LANE_X[rampLane], zBase));
+          added.push(makeObs('fruit', LANE_X[rampLane], zBase - 7.5));
+          const hazKind = Math.random() > 0.5 ? 'barricade' : 'mud';
+          added.push(makeObs(hazKind, LANE_X[0], zBase - 11));
+          added.push(makeObs(hazKind, LANE_X[1], zBase - 11));
+          added.push(makeObs(hazKind, LANE_X[2], zBase - 11));
+          added.push(makeObs('crate', LANE_X[rampLane], zBase - 19));
+        } else if (roll < 0.5) {
+          const hazLane = Math.floor(Math.random() * 3);
+          for (let l = 0; l < 3; l++) {
+            if (l === hazLane) {
+              added.push(makeObs(pickHaz(), LANE_X[l], zBase));
+            } else {
+              added.push(makeObs(pickDestr(), LANE_X[l], zBase));
+            }
+          }
+          if (Math.random() > 0.35) {
+            const fruitLane = (hazLane + 1 + Math.floor(Math.random() * 2)) % 3;
+            added.push(makeObs('fruit', LANE_X[fruitLane], zBase - 6));
+          }
+        } else if (roll < 0.78) {
+          const safeLane = Math.floor(Math.random() * 3);
+          for (let l = 0; l < 3; l++) {
+            if (l === safeLane) {
+              if (Math.random() > 0.35) {
+                added.push(makeObs(pickDestr(), LANE_X[l], zBase));
+              }
+              if (Math.random() > 0.45) {
+                added.push(makeObs('fruit', LANE_X[l], zBase - 5));
+              }
+            } else {
+              added.push(makeObs(pickHaz(), LANE_X[l], zBase));
+            }
+          }
+        } else {
+          const side = Math.random() > 0.5 ? 1 : -1;
+          added.push(makeObs('crate', side * 3.6, zBase));
+          added.push(makeObs('sandstone', 0, zBase - 5.5));
+          added.push(makeObs('tent', -side * 3.6, zBase - 11));
+          added.push(makeObs('fruit', 0, zBase - 1.5));
+          added.push(makeObs('boulder', -side * 3.6, zBase));
+          added.push(makeObs('mud', side * 3.6, zBase - 11));
+        }
+      }
+
+      obstaclesDataRef.current.push(...added);
+      setObstaclesState([...obstaclesDataRef.current]);
+    },
+    [makeObs],
+  );
+
+  // Seed initial horizon waves on mount so the opening vista looks lively
+  useEffect(() => {
+    const seedList: RunnerObstacle[] = [
+      makeObs('crate', -3.6, -24),
+      makeObs('tent', 3.6, -34),
+      makeObs('fruit', 0, -28),
+      makeObs('sandstone', 0, -48),
+      makeObs('boulder', -3.6, -54),
+      makeObs('ramp', 3.6, -64),
+    ];
+    obstaclesDataRef.current = seedList;
+    setObstaclesState(seedList);
+    nextWaveZRef.current = -82;
+    pushHud('');
+  }, [makeObs, pushHud]);
+
+  // Smoothly apply dynamic day/sunset/twilight cycle every frame
+  const applyLighting = (distance: number) => {
+    const cycle = computeLightingCycle(distance);
+    nightFactorRef.current = cycle.nightFactor;
+    simRef.current.dayPhase = cycle.phase;
+
+    _tmpTop.copy(cycle.from.skyTop).lerp(cycle.to.skyTop, cycle.t);
+    _tmpMid.copy(cycle.from.skyMid).lerp(cycle.to.skyMid, cycle.t);
+    _tmpHor.copy(cycle.from.skyHorizon).lerp(cycle.to.skyHorizon, cycle.t);
+    _tmpFog.copy(cycle.from.fog).lerp(cycle.to.fog, cycle.t);
+    _tmpAmb.copy(cycle.from.ambient).lerp(cycle.to.ambient, cycle.t);
+    _tmpSun.copy(cycle.from.sun).lerp(cycle.to.sun, cycle.t);
+    _tmpHemiSky.copy(cycle.from.hemiSky).lerp(cycle.to.hemiSky, cycle.t);
+    _tmpHemiGnd.copy(cycle.from.hemiGround).lerp(cycle.to.hemiGround, cycle.t);
+    _tmpDisc.copy(cycle.from.disc).lerp(cycle.to.disc, cycle.t);
+    _tmpHalo.copy(cycle.from.halo).lerp(cycle.to.halo, cycle.t);
+    _tmpMote.copy(cycle.from.mote).lerp(cycle.to.mote, cycle.t);
+
+    skyMaterial.uniforms.uTopColor.value.copy(_tmpTop);
+    skyMaterial.uniforms.uMidColor.value.copy(_tmpMid);
+    skyMaterial.uniforms.uHorizonColor.value.copy(_tmpHor);
+
+    if (fogRef.current) {
+      fogRef.current.color.copy(_tmpFog);
+    }
+    if (scene.background instanceof THREE.Color) {
+      scene.background.copy(_tmpFog);
+    }
+    if (ambientRef.current) {
+      ambientRef.current.color.copy(_tmpAmb);
+      ambientRef.current.intensity = THREE.MathUtils.lerp(
+        cycle.from.ambientInt,
+        cycle.to.ambientInt,
+        cycle.t,
+      );
+    }
+    if (sunLightRef.current) {
+      sunLightRef.current.color.copy(_tmpSun);
+      sunLightRef.current.intensity = THREE.MathUtils.lerp(
+        cycle.from.sunInt,
+        cycle.to.sunInt,
+        cycle.t,
+      );
+      _sunFocus.set(0, 0, -6);
+      sunLightRef.current.position.set(
+        THREE.MathUtils.lerp(cycle.from.sunPos.x, cycle.to.sunPos.x, cycle.t),
+        THREE.MathUtils.lerp(cycle.from.sunPos.y, cycle.to.sunPos.y, cycle.t),
+        THREE.MathUtils.lerp(cycle.from.sunPos.z, cycle.to.sunPos.z, cycle.t),
+      );
+      sunLightRef.current.target.position.copy(_sunFocus);
+      sunLightRef.current.target.updateMatrixWorld();
+    }
+    if (hemiRef.current) {
+      hemiRef.current.color.copy(_tmpHemiSky);
+      hemiRef.current.groundColor.copy(_tmpHemiGnd);
+      hemiRef.current.intensity = THREE.MathUtils.lerp(
+        cycle.from.hemiInt,
+        cycle.to.hemiInt,
+        cycle.t,
+      );
+    }
+    if (discGroupRef.current) {
+      discGroupRef.current.position.y = THREE.MathUtils.lerp(
+        cycle.from.discY,
+        cycle.to.discY,
+        cycle.t,
+      );
+    }
+    if (discMatRef.current) discMatRef.current.color.copy(_tmpDisc);
+    if (haloMatRef.current) haloMatRef.current.color.copy(_tmpHalo);
+    if (starMatRef.current) {
+      starMatRef.current.opacity = Math.max(0, (cycle.nightFactor - 0.35) / 0.65);
+    }
+    if (moteMatRef.current) moteMatRef.current.color.copy(_tmpMote);
+  };
+
+  // Main frame loop
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const s = simRef.current;
+    const isPlaying = gameStateRef.current.status === 'PLAYING';
+    const isStart = gameStateRef.current.status === 'START';
+
+    const actions = inputRef.current?.actions;
+    if (actions) {
+      if (actions.cancel && !s.wasCancelPressed && isPlaying) {
+        onTogglePause();
+      }
+      s.wasCancelPressed = Boolean(actions.cancel);
+
+      if (actions.mute && !s.wasMutePressed) {
+        onToggleSfxMute();
+      }
+      s.wasMutePressed = Boolean(actions.mute);
+    }
+
+    if (isPausedOverlay) return;
+
+    // 40ms hit-stop micro-freeze on large structure smashes (camera still shakes slightly)
+    if (s.hitStop > 0) {
+      s.hitStop = Math.max(0, s.hitStop - dt);
+      if (s.shakeTime > 0) {
+        camera.position.x += (Math.random() - 0.5) * 0.14;
+        camera.position.y += (Math.random() - 0.5) * 0.12;
+      }
+      return;
+    }
+
+    const tClock = state.clock.getElapsedTime();
+    if (isStart) {
+      const previewSpeed = 8.5;
+      highSpeedRef.current = 0.2;
+      applyLighting(0);
+      dirtTex.offset.y += (previewSpeed * dt) / 14;
+      grassTex.offset.y += (previewSpeed * dt) / 14;
+      for (let i = 0; i < CHUNK_COUNT; i++) {
+        chunkZRef.current[i] += previewSpeed * dt;
+        if (chunkZRef.current[i] > 32) {
+          chunkZRef.current[i] -= TOTAL_ROAD_LEN;
+        }
+        const g = chunkRefs.current[i];
+        if (g) g.position.z = chunkZRef.current[i];
+      }
+      for (const obs of obstaclesDataRef.current) {
+        const g = obstacleRefs.current.get(obs.id);
+        if (g) g.position.set(obs.x, obs.y, obs.z);
+      }
+      s.stridePhase += dt * 7.5;
+      updateRhinoVisuals(rhinoAnimRefs.current, shadowRef.current, s, tClock, 0, false);
+
+      const aspect = size.width / Math.max(1, size.height);
+      const baseFov = getConfig('fov');
+      const targetFov =
+        aspect < 1
+          ? Math.min(82, baseFov / Math.pow(Math.max(aspect, 0.45), 0.45))
+          : baseFov;
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.fov = approach(camera.fov, targetFov, 6, dt);
+        camera.updateProjectionMatrix();
+      }
+      const pull = aspect < 1 ? Math.min(1.42, 1 / Math.sqrt(Math.max(aspect, 0.45))) : 1;
+      camera.position.set(
+        Math.sin(tClock * 0.45) * 1.4,
+        (getConfig('cameraY') + 0.3) * Math.min(1.15, pull),
+        (getConfig('cameraZ') - 0.5) * pull,
+      );
+      camera.lookAt(0, 1.4, -8);
+      updateVfx(dt, false, previewSpeed);
+      return;
+    }
+
+    if (!isPlaying || s.ended) {
+      updateVfx(dt, false, 0);
+      return;
+    }
+
+    // --- ACTIVE GAMEPLAY LOOP ---
+    const tState = touchRef.current;
+    const kbLeft = Boolean(actions?.left);
+    const kbRight = Boolean(actions?.right);
+    const kbJump = Boolean(actions?.jump || actions?.up);
+    const kbStampede = Boolean(actions?.stampede);
+
+    const tapJumpCount = tState.taps.jump ?? 0;
+    const jumpTapped = tapJumpCount > s.lastJumpTap;
+    s.lastJumpTap = tapJumpCount;
+    const jumpPressed = (kbJump && !s.wasJumpPressed) || jumpTapped;
+    s.wasJumpPressed = kbJump;
+
+    const tapStampedeCount = tState.taps.stampede ?? 0;
+    const stampedeTapped = tapStampedeCount > s.lastStampedeTap;
+    s.lastStampedeTap = tapStampedeCount;
+    const stampedePressed = (kbStampede && !s.wasStampedePressed) || stampedeTapped;
+    s.wasStampedePressed = kbStampede;
+
+    // Snappier analog & keyboard lateral steering
+    const kbSteer = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
+    const rawSteer = tState.stickActive
+      ? shapeAxis(tState.stickX, getConfig('touchDeadZone'), getConfig('touchSteerExpo'))
+      : kbSteer;
+    s.steerSmoothed = approach(
+      s.steerSmoothed,
+      rawSteer,
+      rawSteer === 0 ? getConfig('steerReturnRate') : getConfig('steerRate'),
+      dt,
+    );
+
+    // Launch countdown
+    let countdownText = '';
+    if (s.countdown > 0) {
+      s.countdown = Math.max(0, s.countdown - dt);
+      if (s.countdown < 1.05 && (Math.abs(rawSteer) > 0.25 || jumpPressed)) {
+        s.countdown = 0;
+      }
+      if (s.countdown > 1.0) countdownText = 'LISTO';
+      else if (s.countdown > 0.5) countdownText = '2';
+      else if (s.countdown > 0.05) countdownText = '1';
+      else countdownText = '¡CARGA!';
+    }
+
+    const activeRun = s.countdown <= 0;
+
+    // Tick post-gauntlet surge speed boost
+    if (s.surgeTimer > 0 && activeRun) {
+      s.surgeTimer = Math.max(0, s.surgeTimer - dt);
+    }
+
+    // Speed progression with distance + Stampede + Gauntlet Surge boost
+    const targetBaseSpeed = Math.min(
+      getConfig('maxSpeed'),
+      getConfig('baseSpeed') + s.distance * 0.024,
+    );
+    const boostMult = s.stampedeActive
+      ? getConfig('stampedeSpeedMult')
+      : s.surgeTimer > 0
+        ? getConfig('gauntletBoostMult')
+        : 1;
+    const speedGoal = activeRun ? targetBaseSpeed * boostMult : 0;
+    s.speed = approach(s.speed, speedGoal, s.stampedeActive || s.surgeTimer > 0 ? 10 : 5, dt);
+    highSpeedRef.current = THREE.MathUtils.clamp(
+      (s.speed - getConfig('baseSpeed')) / Math.max(1, getConfig('maxSpeed') - getConfig('baseSpeed')),
+      0,
+      1.25,
+    );
+
+    // Activate Stampede Mode at 100% Fury!
+    if (activeRun && stampedePressed && s.fury >= 100 && !s.stampedeActive) {
+      s.stampedeActive = true;
+      s.stampedeTimer = getConfig('stampedeDuration');
+      s.fury = 100;
+      s.shakeTime = 0.35;
+      s.shakeAmp = 0.44;
+      pushToast('¡ESTAMPIDA!', 'gold');
+      emitWorldPopup(s.rhinoX, 2.7, 0, '¡ESTAMPIDA!', 'gold', 'INVENCIBLE');
+      gameAudio.playPowerupChime();
+      gameAudio.playJumpLandingThud();
+      spawnDust(s.rhinoX, 0.2, 0, 18, '#ffcf3d', 1.85, 1.35);
+      pushHud('');
+    }
+
+    if (s.stampedeActive && activeRun) {
+      s.stampedeTimer -= dt;
+      s.fury = Math.max(0, (s.stampedeTimer / getConfig('stampedeDuration')) * 100);
+      if (s.stampedeTimer <= 0) {
+        s.stampedeActive = false;
+        s.stampedeTimer = 0;
+        s.fury = 0;
+        pushToast('FIN DE ESTAMPIDA', 'info');
+      }
+    }
+
+    if (s.combo > 1 && activeRun) {
+      s.comboTimer -= dt;
+      if (s.comboTimer <= 0) {
+        s.combo = 1;
+        s.comboTimer = 0;
+      }
+    }
+
+    if (s.invulnTimer > 0) {
+      s.invulnTimer = Math.max(0, s.invulnTimer - dt);
+    }
+
+    // Snappy lateral steering clamped inside dirt corridor
+    const maxLatX = getConfig('corridorHalfWidth') - 0.85;
+    s.rhinoX = THREE.MathUtils.clamp(
+      s.rhinoX + s.steerSmoothed * getConfig('lateralSpeed') * dt,
+      -maxLatX,
+      maxLatX,
+    );
+
+    // Jump buffering & coyote time
+    const coyoteWin = tState.usingTouch ? 0.16 : 0.12;
+    if (jumpPressed) {
+      s.jumpBuffer = 0.15;
+    } else if (s.jumpBuffer > 0) {
+      s.jumpBuffer = Math.max(0, s.jumpBuffer - dt);
+    }
+
+    if (s.grounded) {
+      s.coyoteTimer = coyoteWin;
+    } else {
+      s.coyoteTimer = Math.max(0, s.coyoteTimer - dt);
+    }
+
+    if (s.jumpBuffer > 0 && s.coyoteTimer > 0 && activeRun) {
+      s.rhinoVy = getConfig('jumpVelocity');
+      s.grounded = false;
+      s.coyoteTimer = 0;
+      s.jumpBuffer = 0;
+      s.squashY = 1.26;
+      gameAudio.playRetroJump();
+      spawnDust(s.rhinoX, 0.05, 0.4, 12, '#e3b87e', 1.25, 1.1);
+    }
+
+    // Vertical gravity & heavy dust cloud jump landing!
+    const prevGrounded = s.grounded;
+    s.rhinoVy += getConfig('gravity') * dt;
+    s.rhinoY += s.rhinoVy * dt;
+    if (s.rhinoY <= 0) {
+      s.rhinoY = 0;
+      if (!prevGrounded && s.rhinoVy < -5) {
+        const impactScale = THREE.MathUtils.clamp(Math.abs(s.rhinoVy) / 14, 0.9, 1.65);
+        s.squashY = 0.72;
+        s.shakeTime = Math.max(s.shakeTime, 0.14);
+        s.shakeAmp = Math.max(s.shakeAmp, 0.16 * impactScale);
+        s.landingRingTime = 0.42;
+        s.landingRingX = s.rhinoX;
+        gameAudio.playJumpLandingThud();
+        // Heavy billowing savanna dust burst on jump landing
+        spawnDust(s.rhinoX, 0.08, 0.2, 22, '#e8be85', 1.65 * impactScale, 1.55);
+        spawnDust(s.rhinoX, 0.05, 0.1, 8, '#c99357', 2.0, 1.2);
+      }
+      s.rhinoVy = 0;
+      s.grounded = true;
+    } else {
+      s.grounded = false;
+    }
+    s.squashY = approach(s.squashY, 1, 15, dt);
+
+    // Distance, score & dynamic day/sunset/twilight lighting progression
+    if (activeRun) {
+      s.distance += s.speed * dt * 0.48;
+      s.scoreFloat += s.speed * dt * 0.65;
+    }
+    applyLighting(s.distance);
+
+    // Scroll dirt & savanna ground textures smoothly toward camera (+Z)
+    dirtTex.offset.y += (s.speed * dt) / 14;
+    grassTex.offset.y += (s.speed * dt) / 14;
+
+    // Scroll scenery chunks
+    for (let i = 0; i < CHUNK_COUNT; i++) {
+      chunkZRef.current[i] += s.speed * dt;
+      if (chunkZRef.current[i] > 32) {
+        chunkZRef.current[i] -= TOTAL_ROAD_LEN;
+      }
+      const g = chunkRefs.current[i];
+      if (g) g.position.z = chunkZRef.current[i];
+    }
+
+    // Heavy stomping stride & hoof dust puffs
+    if (activeRun && s.grounded) {
+      s.stridePhase += dt * (8 + s.speed * 0.3);
+      const stompHalf = Math.floor(s.stridePhase / Math.PI);
+      if (stompHalf !== s.lastStompHalf) {
+        s.lastStompHalf = stompHalf;
+        gameAudio.playFootstepStone();
+        spawnDust(
+          s.rhinoX + (stompHalf % 2 === 0 ? -0.5 : 0.5),
+          0.04,
+          0.95,
+          3,
+          s.stampedeActive ? '#ffd659' : s.surgeTimer > 0 ? '#ffb347' : '#e0b478',
+          s.stampedeActive ? 1.4 : 0.9,
+          0.95,
+        );
+      }
+    } else if (!activeRun) {
+      s.stridePhase += dt * 4.2;
+    }
+
+    // Update obstacles, check tuned collisions, spawn waves & 400m Camp Gauntlets
+    const assistBonus = assistOnRef.current ? 1.18 : 1.0;
+    const obsList = obstaclesDataRef.current;
+    let listChanged = false;
+
+    for (let i = obsList.length - 1; i >= 0; i--) {
+      const obs = obsList[i];
+      obs.z += s.speed * dt;
+
+      const meshGroup = obstacleRefs.current.get(obs.id);
+      if (meshGroup) {
+        meshGroup.position.set(obs.x, obs.y, obs.z);
+        if (obs.smashed) {
+          meshGroup.visible = false;
+        }
+      }
+
+      if (activeRun && !obs.smashed) {
+        const dx = Math.abs(s.rhinoX - obs.x);
+        const dz = Math.abs(0 - obs.z);
+
+        if (obs.kind === 'fruit') {
+          // Generous golden fruit pickup hitbox
+          const hitX = dx < obs.halfW * 1.34 * assistBonus + 0.88;
+          const hitZ = dz < obs.halfD * 1.34 * assistBonus + 1.05;
+          const hitY = s.rhinoY < 3.1;
+          if (hitX && hitZ && hitY) {
+            obs.smashed = true;
+            listChanged = true;
+            const bonus = 150 * s.combo;
+            s.scoreFloat += bonus;
+            s.fury = Math.min(100, s.fury + getConfig('fruitFuryGain'));
+            s.comboTimer = getConfig('comboWindow');
+            spawnDust(obs.x, 1.2, obs.z, 12, '#ffdf6b', 1.3, 1.1);
+            spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
+            gameAudio.playCoinPickup();
+            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', '+20% FURIA');
+          }
+        } else if (obs.kind === 'ramp') {
+          const hitX = dx < obs.halfW + 0.72;
+          const hitZ = dz < obs.halfD + 0.62;
+          if (!obs.hitPlayer && hitX && hitZ && s.rhinoY < 1.15 && s.rhinoVy <= 2) {
+            obs.hitPlayer = true;
+            s.rhinoVy = getConfig('rampLaunchVelocity');
+            s.grounded = false;
+            s.coyoteTimer = 0;
+            s.squashY = 1.3;
+            const rampPts = 75 * s.combo;
+            s.scoreFloat += rampPts;
+            s.shakeTime = Math.max(s.shakeTime, 0.14);
+            s.shakeAmp = Math.max(s.shakeAmp, 0.16);
+            spawnDust(obs.x, 0.35, obs.z, 14, '#ffe382', 1.5, 1.2);
+            gameAudio.playRetroJump();
+            emitWorldPopup(obs.x, 2.2, obs.z, `+${rampPts}`, 'surge', '¡IMPULSO!');
+          }
+        } else if (isDestructible(obs.kind)) {
+          // More generous destructible hitbox so clipping crates/gates/tents always feels great!
+          const hitX = dx < obs.halfW * 1.24 * assistBonus + 0.88;
+          const hitZ = dz < obs.halfD * 1.24 * assistBonus + 1.12;
+          const hitY = s.rhinoY < obs.halfH * 1.85;
+          if (hitX && hitZ && hitY) {
+            obs.smashed = true;
+            listChanged = true;
+            s.smashedCount++;
+            s.combo = Math.min(getConfig('maxCombo'), s.combo + 1);
+            s.comboTimer = getConfig('comboWindow');
+            const basePts =
+              obs.kind === 'campGate'
+                ? 220
+                : obs.kind === 'tent'
+                  ? 140
+                  : obs.kind === 'sandstone'
+                    ? 120
+                    : obs.kind === 'fence'
+                      ? 90
+                      : 70;
+            const pts = basePts * s.combo;
+            s.scoreFloat += pts;
+            if (!s.stampedeActive) {
+              const furyAdd =
+                obs.kind === 'campGate'
+                  ? 20
+                  : obs.kind === 'tent' || obs.kind === 'sandstone'
+                    ? 16
+                    : 11;
+              s.fury = Math.min(100, s.fury + furyAdd);
+            }
+
+            // Brief 40ms hit-stop when smashing large structures!
+            const large = isLargeStructure(obs.kind);
+            if (large) {
+              s.hitStop = 0.04;
+            }
+            s.shakeTime = Math.max(s.shakeTime, large ? 0.22 : 0.16);
+            s.shakeAmp = Math.max(s.shakeAmp, large ? 0.34 : 0.22);
+
+            spawnDebris(
+              obs.x,
+              obs.kind === 'campGate' ? 1.1 : 0.65,
+              obs.z,
+              obs.kind,
+              obs.kind === 'campGate' ? 24 : large ? 19 : 14,
+              large ? 1.25 : 1.05,
+            );
+            spawnDust(obs.x, 0.35, obs.z, large ? 13 : 9, '#edd09c', 1.35, large ? 1.25 : 1);
+            gameAudio.playMeleePunch();
+            if (large) {
+              gameAudio.playJumpLandingThud();
+            }
+
+            const label =
+              s.combo >= 3
+                ? `x${s.combo} ¡GOLPE!`
+                : obs.kind === 'campGate'
+                  ? '¡PORTÓN ROTO!'
+                  : `+${pts}`;
+            const sub = s.combo >= 3 || obs.kind === 'campGate' ? `+${pts}` : undefined;
+            emitWorldPopup(
+              obs.x,
+              obs.kind === 'campGate' ? 2.4 : 1.9,
+              obs.z,
+              label,
+              large || s.combo >= 4 ? 'gold' : 'wood',
+              sub,
+            );
+
+            // Clearing the exit Camp Gate triggers a thrilling post-gauntlet Speed Boost!
+            if (obs.gauntletEnd) {
+              s.surgeTimer = getConfig('gauntletBoostDuration');
+              s.scoreFloat += 500;
+              pushToast('¡CAMPAMENTO ARRASADO! TURBO', 'gold');
+              emitWorldPopup(obs.x, 2.9, obs.z, '¡TURBO!', 'surge', '+500');
+              gameAudio.playPowerupChime();
+            }
+          }
+        } else if (isHazard(obs.kind)) {
+          // 15% MORE FORGIVING hazard hitboxes (0.82 * 0.85 = 0.697 + tighter padding)
+          const trim = 0.697;
+          const hitX = dx < obs.halfW * trim + 0.52;
+          const hitZ = dz < obs.halfD * trim + 0.74;
+          const clearH =
+            obs.kind === 'mud'
+              ? 0.19
+              : obs.kind === 'boulderGiant'
+                ? 1.58
+                : obs.kind === 'boulder'
+                  ? 1.12
+                  : 0.98;
+          const hitY = s.rhinoY < clearH;
+
+          if (hitX && hitZ && hitY) {
+            if (s.stampedeActive) {
+              obs.smashed = true;
+              listChanged = true;
+              s.smashedCount++;
+              s.combo = Math.min(getConfig('maxCombo'), s.combo + 1);
+              s.comboTimer = getConfig('comboWindow');
+              const pts =
+                (obs.kind === 'boulderGiant'
+                  ? 400
+                  : obs.kind === 'barricade'
+                    ? 300
+                    : obs.kind === 'boulder'
+                      ? 260
+                      : 180) * s.combo;
+              s.scoreFloat += pts;
+              s.shakeTime = Math.max(s.shakeTime, obs.kind === 'boulderGiant' ? 0.34 : 0.24);
+              s.shakeAmp = Math.max(s.shakeAmp, obs.kind === 'boulderGiant' ? 0.56 : 0.38);
+              // 40ms hit-stop on giant boulder & barricade shatters
+              if (isLargeStructure(obs.kind)) {
+                s.hitStop = 0.04;
+              }
+              spawnDebris(
+                obs.x,
+                obs.kind === 'mud' ? 0.1 : 0.85,
+                obs.z,
+                obs.kind,
+                obs.kind === 'boulderGiant' ? 26 : 16,
+                1.35,
+              );
+              spawnDust(
+                obs.x,
+                0.25,
+                obs.z,
+                14,
+                obs.kind === 'mud' ? '#4f2f1e' : '#ffcf3d',
+                1.55,
+                1.3,
+              );
+              gameAudio.playChiptuneExplosion();
+              gameAudio.playShieldBlock();
+              emitWorldPopup(
+                obs.x,
+                2.2,
+                obs.z,
+                `x${s.combo} ${obs.kind === 'boulderGiant' ? '¡PULVERIZADO!' : '¡APLASTADO!'}`,
+                'gold',
+                `+${pts}`,
+              );
+            } else if (!obs.hitPlayer && s.invulnTimer <= 0) {
+              obs.hitPlayer = true;
+              s.hearts = Math.max(0, s.hearts - 1);
+              s.invulnTimer = getConfig('invulnDuration');
+              s.combo = 1;
+              s.comboTimer = 0;
+              s.shakeTime = 0.36;
+              s.shakeAmp = 0.52;
+              s.squashY = 0.72;
+              if (obs.kind === 'mud') {
+                spawnDust(s.rhinoX, 0.1, 0, 16, '#3d2417', 1.45, 1.3);
+                emitWorldPopup(s.rhinoX, 2.1, 0, '¡LODO!', 'danger', '-1 CORAZÓN');
+              } else {
+                spawnDebris(obs.x, 0.7, obs.z, obs.kind, 11, 0.95);
+                emitWorldPopup(obs.x, 2.1, obs.z, '-1 CORAZÓN', 'danger');
+              }
+              gameAudio.playGeneralDamage();
+              gameAudio.playJumpLandingThud();
+
+              if (s.hearts <= 0) {
+                s.ended = true;
+                const finalScore = Math.floor(s.scoreFloat);
+                if (finalScore > bestScoreRef.current) {
+                  bestScoreRef.current = finalScore;
+                }
+                pushHud('');
+                setGameState((prev) => ({
+                  ...prev,
+                  score: finalScore,
+                  status: 'GAME_OVER',
+                }));
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      if (obs.z > 16 || obs.smashed) {
+        obsList.splice(i, 1);
+        obstacleRefs.current.delete(obs.id);
+        listChanged = true;
+      }
+    }
+
+    // Advance next wave Z and trigger Breakable Camp Gauntlet every 400m!
+    nextWaveZRef.current += s.speed * dt;
+    while (nextWaveZRef.current > -115) {
+      if (s.distance >= nextMilestoneDistRef.current - 35) {
+        const milestone = nextMilestoneDistRef.current;
+        nextMilestoneDistRef.current += getConfig('gauntletInterval');
+        const spawnStart = Math.min(nextWaveZRef.current - 18, -76);
+        nextWaveZRef.current = spawnCampGauntlet(spawnStart, milestone);
+        listChanged = false;
+      } else {
+        const gap = Math.max(20, s.speed * 0.92 + 6 + Math.random() * 6);
+        const spawnAt = nextWaveZRef.current - gap;
+        nextWaveZRef.current = spawnAt;
+        spawnWave(spawnAt);
+        listChanged = false;
+      }
+    }
+
+    if (listChanged) {
+      setObstaclesState([...obsList]);
+    }
+
+    // Animate rhino rig
+    updateRhinoVisuals(
+      rhinoAnimRefs.current,
+      shadowRef.current,
+      s,
+      tClock,
+      s.steerSmoothed,
+      activeRun,
+    );
+
+    // Expanding dust shockwave ring on jump landing
+    if (landingRingRef.current && landingRingMatRef.current) {
+      if (s.landingRingTime > 0) {
+        s.landingRingTime = Math.max(0, s.landingRingTime - dt);
+        const prog = 1 - s.landingRingTime / 0.42;
+        const rad = 0.8 + prog * 3.8;
+        landingRingRef.current.visible = true;
+        landingRingRef.current.position.set(s.landingRingX, 0.055, 0.1);
+        landingRingRef.current.scale.set(rad, rad, 1);
+        landingRingMatRef.current.opacity = (1 - prog) * 0.55;
+      } else {
+        landingRingRef.current.visible = false;
+      }
+    }
+
+    // Update camera with smooth tracking, Stampede / Surge FOV widen & shake
+    const aspect = size.width / Math.max(1, size.height);
+    const fovBoost = s.stampedeActive
+      ? getConfig('stampedeFovBoost')
+      : s.surgeTimer > 0
+        ? 8
+        : 0;
+    const baseFov = getConfig('fov') + fovBoost;
+    const responsiveFov =
+      aspect < 1
+        ? Math.min(84, baseFov / Math.pow(Math.max(aspect, 0.45), 0.44))
+        : baseFov;
+    s.currentFov = approach(s.currentFov, responsiveFov, 7, dt);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.fov = s.currentFov;
+      camera.updateProjectionMatrix();
+    }
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (s.shakeTime > 0) {
+      s.shakeTime = Math.max(0, s.shakeTime - dt);
+      const falloff = Math.min(1, s.shakeTime * 5);
+      shakeX = (Math.random() - 0.5) * s.shakeAmp * falloff;
+      shakeY = (Math.random() - 0.5) * s.shakeAmp * falloff;
+    }
+
+    const pull = aspect < 1 ? Math.min(1.42, 1 / Math.sqrt(Math.max(aspect, 0.45))) : 1;
+    _camDesired.set(
+      s.rhinoX * 0.58 + shakeX,
+      getConfig('cameraY') * Math.min(1.12, pull) + s.rhinoY * 0.28 + shakeY,
+      getConfig('cameraZ') * pull + (s.stampedeActive ? 0.8 : 0),
+    );
+    camera.position.lerp(_camDesired, Math.min(1, dt * 9.5));
+    _camLook.set(s.rhinoX * 0.35, 1.35 + s.rhinoY * 0.22, -10);
+    camera.lookAt(_camLook);
+
+    // Update instanced VFX pools (show wind lines during Stampede OR Gauntlet Surge!)
+    updateVfx(dt, s.stampedeActive || s.surgeTimer > 0, s.speed);
+
+    // Throttled HUD updates
+    s.hudPushTimer += dt;
+    if (s.hudPushTimer >= 0.065) {
+      s.hudPushTimer = 0;
+      const intScore = Math.floor(s.scoreFloat);
+      if (intScore !== gameStateRef.current.score) {
+        setGameState((prev) => (prev.score === intScore ? prev : {...prev, score: intScore}));
+      }
+      pushHud(countdownText);
+    }
+  });
+
+  function updateVfx(dt: number, showLines: boolean, moteSpeed: number) {
+    const dMesh = debrisMeshRef.current;
+    if (dMesh) {
+      const pool = debrisPool.current;
+      for (let i = 0; i < DEBRIS_MAX; i++) {
+        const p = pool[i];
+        if (!p.active) {
+          _dummy.scale.set(0, 0, 0);
+          _dummy.position.set(0, -10, 0);
+          _dummy.updateMatrix();
+          dMesh.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          _dummy.scale.set(0, 0, 0);
+          _dummy.position.set(0, -10, 0);
+          _dummy.updateMatrix();
+          dMesh.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        p.vy -= 28 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        if (p.y < p.scale * 0.5) {
+          p.y = p.scale * 0.5;
+          p.vy *= -0.45;
+          p.vx *= 0.8;
+          p.vz *= 0.8;
+        }
+        p.rx += p.vrx * dt;
+        p.ry += p.vry * dt;
+        p.rz += p.vrz * dt;
+        const fade = 1 - Math.pow(p.life / p.maxLife, 2);
+        const sVal = p.scale * Math.max(0.01, fade);
+        _dummy.position.set(p.x, p.y, p.z);
+        _dummy.rotation.set(p.rx, p.ry, p.rz);
+        _dummy.scale.set(sVal, sVal * 0.78, sVal * 1.25);
+        _dummy.updateMatrix();
+        dMesh.setMatrixAt(i, _dummy.matrix);
+        dMesh.setColorAt(i, p.color);
+      }
+      dMesh.instanceMatrix.needsUpdate = true;
+      if (dMesh.instanceColor) dMesh.instanceColor.needsUpdate = true;
+    }
+
+    const dustMesh = dustMeshRef.current;
+    if (dustMesh) {
+      const pool = dustPool.current;
+      for (let i = 0; i < DUST_MAX; i++) {
+        const p = pool[i];
+        if (!p.active) {
+          _dummy.scale.set(0, 0, 0);
+          _dummy.position.set(0, -10, 0);
+          _dummy.updateMatrix();
+          dustMesh.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          _dummy.scale.set(0, 0, 0);
+          _dummy.position.set(0, -10, 0);
+          _dummy.updateMatrix();
+          dustMesh.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vy -= 1.8 * dt;
+        const t = p.life / p.maxLife;
+        const sc = p.scale * (0.72 + t * 1.75) * (1 - t);
+        _dummy.position.set(p.x, Math.max(0.06, p.y), p.z);
+        _dummy.rotation.set(t * 2, t * 3, 0);
+        _dummy.scale.set(sc, sc, sc);
+        _dummy.updateMatrix();
+        dustMesh.setMatrixAt(i, _dummy.matrix);
+        dustMesh.setColorAt(i, p.color);
+      }
+      dustMesh.instanceMatrix.needsUpdate = true;
+      if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
+    }
+
+    const slMesh = speedLineMeshRef.current;
+    if (slMesh) {
+      const lines = speedLines.current;
+      const isStampede = simRef.current.stampedeActive;
+      for (let i = 0; i < SPEEDLINE_MAX; i++) {
+        if (!showLines) {
+          _dummy.scale.set(0, 0, 0);
+          _dummy.position.set(0, -10, 0);
+          _dummy.updateMatrix();
+          slMesh.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        const ln = lines[i];
+        ln.z += ln.speed * dt;
+        if (ln.z > 14) {
+          ln.z = -58 - Math.random() * 24;
+        }
+        _dummy.position.set(ln.x, ln.y, ln.z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(0.075, 0.075, ln.len);
+        _dummy.updateMatrix();
+        slMesh.setMatrixAt(i, _dummy.matrix);
+        _color.set(
+          isStampede
+            ? i % 3 === 0
+              ? '#fff5be'
+              : '#ffcf3d'
+            : i % 3 === 0
+              ? '#ffffff'
+              : '#ffb347',
+        );
+        slMesh.setColorAt(i, _color);
+      }
+      slMesh.instanceMatrix.needsUpdate = true;
+      if (slMesh.instanceColor) slMesh.instanceColor.needsUpdate = true;
+    }
+
+    const mMesh = moteMeshRef.current;
+    if (mMesh) {
+      for (let i = 0; i < MOTE_MAX; i++) {
+        const m = motes[i];
+        m.z += Math.max(2, moteSpeed * 0.35) * dt;
+        if (m.z > 12) m.z = -82;
+        const bob = Math.sin(m.phase + m.z * 0.14) * 0.28;
+        _dummy.position.set(m.x, m.y + bob, m.z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(m.scale, m.scale, m.scale);
+        _dummy.updateMatrix();
+        mMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      mMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  return (
+    <group>
+      {/* Dynamically interpolated lighting rig (day -> sunset -> twilight -> loop) */}
+      <fog ref={fogRef} attach="fog" args={[getConfig('backgroundColor'), 44, 142]} />
+      <ambientLight
+        ref={ambientRef}
+        color={getConfig('ambientColor')}
+        intensity={getConfig('ambientIntensity')}
+      />
+      <directionalLight
+        ref={sunLightRef}
+        intensity={getConfig('sunIntensity')}
+        color={getConfig('sunColor')}
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-camera-near={1}
+        shadow-camera-far={75}
+        shadow-camera-left={-22}
+        shadow-camera-right={22}
+        shadow-camera-top={24}
+        shadow-camera-bottom={-18}
+        shadow-bias={-0.0006}
+        shadow-normalBias={0.03}
+      />
+      <hemisphereLight
+        ref={hemiRef}
+        color={getConfig('hemiSkyColor')}
+        groundColor={getConfig('hemiGroundColor')}
+        intensity={getConfig('hemiIntensity')}
+      />
+
+      {/* Dynamic GLSL Sky Dome + Celestial Sun/Moon Disc + Twilight Stars */}
+      <mesh material={skyMaterial}>
+        <sphereGeometry args={[185, 24, 16]} />
+      </mesh>
+      <group ref={discGroupRef} position={[-12, 28, -162]}>
+        <mesh>
+          <circleGeometry args={[16, 24]} />
+          <meshBasicMaterial ref={discMatRef} color="#fff3ba" fog={false} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0, -2]}>
+          <circleGeometry args={[28, 24]} />
+          <meshBasicMaterial
+            ref={haloMatRef}
+            color="#ffd27a"
+            transparent
+            opacity={0.34}
+            fog={false}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+      <points geometry={starGeo}>
+        <pointsMaterial
+          ref={starMatRef}
+          color="#eef5ff"
+          size={1.6}
+          sizeAttenuation
+          transparent
+          opacity={0}
+          fog={false}
+        />
+      </points>
+
+      {/* Stylized distant mountain silhouettes */}
+      {mountains.map((m, idx) => (
+        <mesh key={idx} position={[m.x, m.h * 0.42, m.z]} rotation={[0, idx * 0.7, 0]}>
+          <coneGeometry args={[m.r, m.h, 5]} />
+          <meshStandardMaterial color={m.color} roughness={0.95} flatShading />
+        </mesh>
+      ))}
+
+      {/* Flat playable ochre dirt corridor wrapped in thick Rapier collider */}
+      <RigidBody type="fixed" friction={0.4} colliders={false}>
+        <CuboidCollider args={[30, 0.5, 110]} position={[0, -0.5, -50]} />
+        <CuboidCollider
+          args={[1, 4, 110]}
+          position={[-getConfig('corridorHalfWidth') - 1, 2, -50]}
+        />
+        <CuboidCollider
+          args={[1, 4, 110]}
+          position={[getConfig('corridorHalfWidth') + 1, 2, -50]}
+        />
+
+        <mesh position={[0, 0, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[getConfig('corridorHalfWidth') * 2 + 1.4, 210]} />
+          <meshStandardMaterial map={dirtTex} roughness={0.94} />
+        </mesh>
+
+        <mesh position={[-52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[92, 220]} />
+          <meshStandardMaterial map={grassTex} roughness={0.96} />
+        </mesh>
+        <mesh position={[52, -0.04, -56]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[92, 220]} />
+          <meshStandardMaterial map={grassTex} roughness={0.96} />
+        </mesh>
+      </RigidBody>
+
+      {/* Looping roadside low-poly savanna chunks */}
+      {sceneryData.map((chunk, idx) => (
+        <group
+          key={chunk.id}
+          ref={(el) => {
+            chunkRefs.current[idx] = el;
+          }}
+          position={[0, 0, chunkZRef.current[idx]]}>
+          {chunk.trees.map((tr, tIdx) => (
+            <AcaciaTree
+              key={`tr-${tIdx}`}
+              position={[tr.x, 0, tr.z]}
+              scale={tr.scale}
+              rotY={tr.rotY}
+              tint={tr.tint}
+            />
+          ))}
+          {chunk.cliffs.map((cl, cIdx) => (
+            <RedCliff
+              key={`cl-${cIdx}`}
+              position={[cl.x, 0, cl.z]}
+              scale={[cl.sx, cl.sy, cl.sz]}
+              rotY={cl.rotY}
+            />
+          ))}
+          {chunk.tufts.map((gf, gIdx) => (
+            <group
+              key={`gf-${gIdx}`}
+              position={[gf.x, 0, gf.z]}
+              rotation={[0, gf.rotY, 0]}
+              scale={[gf.scale, gf.scale, gf.scale]}>
+              <mesh position={[0, 0.34, 0]} rotation={[0.1, 0, 0.14]}>
+                <coneGeometry args={[0.18, 0.72, 4]} />
+                <meshStandardMaterial color="#b99c30" roughness={0.9} flatShading />
+              </mesh>
+              <mesh position={[0.2, 0.28, 0.08]} rotation={[-0.1, 0, -0.24]}>
+                <coneGeometry args={[0.15, 0.58, 4]} />
+                <meshStandardMaterial color="#8d9b36" roughness={0.9} flatShading />
+              </mesh>
+            </group>
+          ))}
+          {chunk.rocks.map((rk, rIdx) => (
+            <mesh
+              key={`rk-${rIdx}`}
+              position={[rk.x, rk.scale * 0.42, rk.z]}
+              rotation={[0.2, rk.rotY, 0.1]}
+              scale={[rk.scale, rk.scale * 0.72, rk.scale]}>
+              <dodecahedronGeometry args={[1, 0]} />
+              <meshStandardMaterial color="#a65b3c" roughness={0.92} flatShading />
+            </mesh>
+          ))}
+        </group>
+      ))}
+
+      {/* Active color-coded obstacles, destructibles, gauntlets, ramps & golden fruits */}
+      {obstaclesState.map((obs) => (
+        <group
+          key={obs.id}
+          ref={(el) => {
+            if (el) obstacleRefs.current.set(obs.id, el);
+            else obstacleRefs.current.delete(obs.id);
+          }}
+          position={[obs.x, obs.y, obs.z]}>
+          <ObstacleMesh
+            kind={obs.kind}
+            scale={obs.scale}
+            innerRotY={obs.rotY}
+            hasCampfire={obs.hasCampfire}
+            campfireSide={obs.campfireSide}
+            nightFactorRef={nightFactorRef}
+            highSpeedRef={highSpeedRef}
+          />
+        </group>
+      ))}
+
+      {/* Expanding dust shockwave ring on jump landing */}
+      <mesh
+        ref={landingRingRef}
+        visible={false}
+        position={[0, 0.055, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.68, 1.0, 18]} />
+        <meshBasicMaterial
+          ref={landingRingMatRef}
+          color="#f0c78b"
+          transparent
+          opacity={0.5}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Ground contact shadow under rhino for crisp jump readability */}
+      <mesh
+        ref={shadowRef}
+        position={[0, 0.035, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[1.22, 16]} />
+        <meshBasicMaterial color="#3d220e" transparent opacity={0.48} depthWrite={false} />
+      </mesh>
+
+      {/* Player low-poly Rhinoceros hero */}
+      <RhinoModel animRefs={rhinoAnimRefs} />
+
+      {/* Instanced flying debris chunks */}
+      <instancedMesh
+        ref={debrisMeshRef}
+        args={[undefined, undefined, DEBRIS_MAX]}
+        castShadow
+        frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial roughness={0.78} flatShading />
+      </instancedMesh>
+
+      {/* Instanced hoof & landing dust puffs */}
+      <instancedMesh
+        ref={dustMeshRef}
+        args={[undefined, undefined, DUST_MAX]}
+        frustumCulled={false}>
+        <icosahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial roughness={0.95} flatShading transparent opacity={0.78} />
+      </instancedMesh>
+
+      {/* Instanced Stampede / Surge wind speed lines */}
+      <instancedMesh
+        ref={speedLineMeshRef}
+        args={[undefined, undefined, SPEEDLINE_MAX]}
+        frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial transparent opacity={0.82} toneMapped={false} />
+      </instancedMesh>
+
+      {/* Instanced drifting sunlit dust / twilight firefly motes */}
+      <instancedMesh
+        ref={moteMeshRef}
+        args={[undefined, undefined, MOTE_MAX]}
+        frustumCulled={false}>
+        <octahedronGeometry args={[1, 0]} />
+        <meshBasicMaterial ref={moteMatRef} color="#fff1be" transparent opacity={0.62} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+function updateRhinoVisuals(
+  r: RhinoAnimRefs,
+  shadow: THREE.Mesh | null,
+  s: {
+    rhinoX: number;
+    rhinoY: number;
+    stridePhase: number;
+    squashY: number;
+    invulnTimer: number;
+    stampedeActive: boolean;
+    surgeTimer: number;
+    grounded: boolean;
+    rhinoVy: number;
+  },
+  tClock: number,
+  steerSmoothed: number,
+  activeRun: boolean,
+) {
+  if (r.root) {
+    r.root.position.set(s.rhinoX, s.rhinoY, 0);
+    const blinkVisible =
+      s.invulnTimer <= 0 || Math.floor(s.invulnTimer * 14) % 2 === 0;
+    r.root.visible = blinkVisible;
+  }
+
+  if (r.body) {
+    const invSqrt = 1 / Math.sqrt(Math.max(0.5, s.squashY));
+    r.body.scale.set(invSqrt, s.squashY, invSqrt);
+    r.body.rotation.z = -steerSmoothed * 0.19;
+    r.body.rotation.y = -steerSmoothed * 0.21;
+    const bob = s.grounded ? Math.abs(Math.sin(s.stridePhase)) * (activeRun ? 0.12 : 0.05) : 0;
+    r.body.position.y = bob;
+    const airPitch = !s.grounded ? THREE.MathUtils.clamp(s.rhinoVy * 0.02, -0.25, 0.28) : 0;
+    r.body.rotation.x = airPitch + (s.stampedeActive ? -0.1 : s.surgeTimer > 0 ? -0.05 : 0);
+  }
+
+  if (r.head) {
+    r.head.rotation.x = s.stampedeActive
+      ? -0.46
+      : s.surgeTimer > 0
+        ? -0.22
+        : -0.06 + Math.sin(s.stridePhase * 2) * 0.04;
+  }
+
+  const swingAmp = s.grounded ? (activeRun ? 0.72 : 0.42) : 0.35;
+  const sw = Math.sin(s.stridePhase) * swingAmp;
+  if (r.legFL) r.legFL.rotation.x = sw;
+  if (r.legBR) r.legBR.rotation.x = sw;
+  if (r.legFR) r.legFR.rotation.x = -sw;
+  if (r.legBL) r.legBL.rotation.x = -sw;
+
+  if (r.earL) r.earL.rotation.z = Math.sin(tClock * 9) * 0.08;
+  if (r.earR) r.earR.rotation.z = -Math.sin(tClock * 9 + 1) * 0.08;
+  if (r.tail) r.tail.rotation.z = Math.sin(tClock * 12) * 0.28;
+
+  if (r.hornMain) {
+    r.hornMain.emissiveIntensity = s.stampedeActive ? 2.2 : s.surgeTimer > 0 ? 0.8 : 0;
+    r.hornMain.color.set(s.stampedeActive ? '#ffe97d' : THEME.rhinoHorn);
+  }
+  if (r.hornSmall) {
+    r.hornSmall.emissiveIntensity = s.stampedeActive ? 1.8 : s.surgeTimer > 0 ? 0.6 : 0;
+    r.hornSmall.color.set(s.stampedeActive ? '#ffe97d' : THEME.rhinoHorn);
+  }
+  if (r.bodyMat) {
+    r.bodyMat.color.set(s.stampedeActive ? '#f5b832' : THEME.rhinoBody);
+    r.bodyMat.emissive.set(s.stampedeActive ? '#b56e00' : '#000000');
+    r.bodyMat.emissiveIntensity = s.stampedeActive ? 0.45 : 0;
+  }
+  if (r.darkMat) {
+    r.darkMat.color.set(s.stampedeActive ? '#ff9f1c' : THEME.rhinoDark);
+  }
+  if (r.aura) {
+    r.aura.visible = s.stampedeActive;
+    if (s.stampedeActive) {
+      r.aura.rotation.y = tClock * 4.5;
+      r.aura.rotation.x = tClock * 2.2;
+      const pulse = 1 + Math.sin(tClock * 16) * 0.08;
+      r.aura.scale.set(pulse, pulse, pulse * 1.15);
+    }
+  }
+  if (r.light) {
+    r.light.intensity = s.stampedeActive ? 28 : s.surgeTimer > 0 ? 12 : 0;
+  }
+
+  if (shadow) {
+    shadow.position.set(s.rhinoX, 0.035, 0);
+    const sc = Math.max(0.42, 1 - s.rhinoY * 0.14);
+    shadow.scale.set(sc, sc * 1.38, 1);
+  }
+}
+
+function canCreateWebGLContext(): boolean {
+  if (typeof document === 'undefined') return true;
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const gl = probe.getContext('webgl2');
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    probe.width = 0;
+    probe.height = 0;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function WebGlUnavailableFallback() {
+  return (
+    <div
+      role="alert"
+      className="w-full h-full flex items-center justify-center bg-[#2e180c] text-amber-100 p-6 text-center text-sm">
+      3D graphics unavailable on this device or browser tab.
+    </div>
+  );
+}
+
+const WEBGL_CONTEXT_ERROR_RE = /webgl2? context/i;
+
+class CanvasErrorBoundary extends Component<
+  {children: React.ReactNode},
+  {error: Error | null}
+> {
+  state: {error: Error | null} = {error: null};
+
+  static getDerivedStateFromError(error: Error) {
+    return {error};
+  }
+
+  componentDidCatch(error: Error) {
+    if (WEBGL_CONTEXT_ERROR_RE.test(error?.message ?? '')) {
+      console.error(error);
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      if (!WEBGL_CONTEXT_ERROR_RE.test(this.state.error.message ?? '')) {
+        throw this.state.error;
+      }
+      return <WebGlUnavailableFallback />;
+    }
+    return this.props.children;
+  }
+}
+
+function CanvasSleepInvalidator({
+  status,
+  visible,
+}: {
+  readonly status: GameState['status'];
+  readonly visible: boolean;
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+  const gl = useThree((state) => state.gl);
+  const frameloop = useThree((state) => state.frameloop);
+
+  useEffect(() => {
+    if (!visible || frameloop === 'never' || typeof invalidate !== 'function') {
+      return;
+    }
+    if (status === 'PAUSED') invalidate();
+    const canvas = gl?.domElement;
+    if (!canvas?.addEventListener) return;
+    const onRestore = () => invalidate();
+    canvas.addEventListener('webglcontextrestored', onRestore);
+    return () => canvas.removeEventListener('webglcontextrestored', onRestore);
+  }, [frameloop, gl, invalidate, status, visible]);
+
+  return null;
+}
+
+/** Main Game component wrapping the R3F Canvas, Rapier Physics, lighting & Bloom. */
+export function Game({
+  gameState,
+  setGameState,
+  gameStateRef,
+  externalInputRef,
+  touchRef,
+  isPausedOverlay,
+  assistOnRef,
+  bestScoreRef,
+  onHudUpdate,
+  onSpawnPopup,
+  onTogglePause,
+  onToggleSfxMute,
+}: {
+  gameState: GameState;
+  setGameState: React.Dispatch<React.SetStateAction<GameState>>;
+  gameStateRef: MutableRefObject<GameState>;
+  externalInputRef?: MutableRefObject<InputSnapshot>;
+  touchRef: MutableRefObject<TouchState>;
+  isPausedOverlay: boolean;
+  assistOnRef: MutableRefObject<boolean>;
+  bestScoreRef: MutableRefObject<number>;
+  onHudUpdate: (snap: RunnerHudSnapshot) => void;
+  onSpawnPopup: (popup: FloatingPopup) => void;
+  onTogglePause: () => void;
+  onToggleSfxMute: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
+  const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
+  const isPageVisible = usePageVisibility();
+  const pgWindow =
+    typeof window !== 'undefined' ? (window as PlaygroundWindow) : undefined;
+  const isHeadlessRenderThrottled =
+    pgWindow?.__PLAYGROUND_RENDER_ON_CAPTURE__ === true ||
+    typeof pgWindow?.__PLAYGROUND_WRAP_WEBGL_RENDERER__ === 'function';
+
+  const createGlRenderer = useCallback(
+    (arg: HTMLCanvasElement | OffscreenCanvas | Record<string, unknown>) => {
+      try {
+        const isCanvas =
+          arg instanceof HTMLCanvasElement ||
+          (typeof OffscreenCanvas !== 'undefined' && arg instanceof OffscreenCanvas);
+        const defaultProps: Record<string, unknown> = isCanvas
+          ? {canvas: arg}
+          : (arg as Record<string, unknown>);
+        const canvasEl =
+          defaultProps.canvas instanceof HTMLCanvasElement
+            ? defaultProps.canvas
+            : undefined;
+        const context =
+          !defaultProps.context && canvasEl
+            ? (canvasEl.getContext('webgl2', {
+                alpha: false,
+                antialias: false,
+                powerPreference: 'high-performance',
+                preserveDrawingBuffer: false,
+              }) ?? undefined)
+            : undefined;
+        const renderer = new THREE.WebGLRenderer({
+          ...defaultProps,
+          ...(context ? {context} : {}),
+          alpha: false,
+          antialias: false,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: false,
+        });
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.05;
+        return renderer;
+      } catch (err) {
+        console.error(err);
+        setWebGlAvailable(false);
+        throw err;
+      }
+    },
+    [],
+  );
+
+  return (
+    <div ref={containerRef} className="w-full h-full canvas-wrapper">
+      {webGlAvailable ? (
+        <CanvasErrorBoundary>
+          <Canvas
+            frameloop={
+              !isPageVisible
+                ? 'never'
+                : isPausedOverlay && !isHeadlessRenderThrottled
+                  ? 'demand'
+                  : 'always'
+            }
+            shadows
+            dpr={[1, 1.25]}
+            camera={INITIAL_CAMERA}
+            gl={createGlRenderer}
+            style={{width: '100%', height: '100%'}}>
+            <color attach="background" args={[getConfig('backgroundColor')]} />
+            <CanvasSleepInvalidator status={gameState.status} visible={isPageVisible} />
+            <Suspense fallback={null}>
+              <Physics
+                gravity={[0, getConfig('gravity'), 0]}
+                paused={gameState.status !== 'PLAYING' || isPausedOverlay}
+                timeStep={1 / 60}
+                interpolate={false}>
+                <Scene
+                  gameState={gameState}
+                  setGameState={setGameState}
+                  inputRef={inputRef}
+                  touchRef={touchRef}
+                  gameStateRef={gameStateRef}
+                  isPausedOverlay={isPausedOverlay}
+                  assistOnRef={assistOnRef}
+                  bestScoreRef={bestScoreRef}
+                  onHudUpdate={onHudUpdate}
+                  onSpawnPopup={onSpawnPopup}
+                  onTogglePause={onTogglePause}
+                  onToggleSfxMute={onToggleSfxMute}
+                />
+              </Physics>
+
+              <EffectComposer multisampling={4}>
+                <Bloom
+                  luminanceThreshold={1.08}
+                  luminanceSmoothing={0.85}
+                  intensity={0.42}
+                  mipmapBlur
+                />
+              </EffectComposer>
+            </Suspense>
+          </Canvas>
+        </CanvasErrorBoundary>
+      ) : (
+        <WebGlUnavailableFallback />
+      )}
+    </div>
+  );
+}
