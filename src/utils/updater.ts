@@ -1,4 +1,4 @@
-/** In-app GitHub Releases APK update checker & Android native installer bridge. */
+/** In-app GitHub Releases OTA web auto-updater & Android APK fallback installer. */
 
 const GITHUB_RELEASES_API =
   'https://api.github.com/repos/richardrg93/Estampida-Rino/releases/latest';
@@ -6,6 +6,8 @@ const GITHUB_RELEASES_API =
 interface NativeRhinoUpdater {
   getVersionCode(): number;
   getVersionName(): string;
+  supportsWebOta?(): boolean;
+  applyWebUpdate?(zipUrl: string, targetVersionCode: number, targetVersionName: string): void;
   downloadAndInstall(apkUrl: string): void;
 }
 
@@ -19,12 +21,14 @@ export interface UpdateCheckResult {
   currentCode: number;
   latestVersion: string;
   latestCode: number;
+  webBundleUrl: string | null;
   apkUrl: string | null;
+  canAutoOta: boolean;
   releaseUrl: string;
 }
 
 export interface UpdateDownloadStatus {
-  status: 'idle' | 'downloading' | 'installing' | 'permission' | 'error';
+  status: 'idle' | 'downloading' | 'reloading' | 'installing' | 'permission' | 'error';
   progress: number;
   message: string;
 }
@@ -32,6 +36,16 @@ export interface UpdateDownloadStatus {
 function getNativeBridge(): NativeRhinoUpdater | null {
   if (typeof window === 'undefined') return null;
   return (window as UpdaterWindow).RhinoUpdater ?? null;
+}
+
+export function supportsWebOta(): boolean {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.supportsWebOta !== 'function') return false;
+  try {
+    return Boolean(bridge.supportsWebOta()) && typeof bridge.applyWebUpdate === 'function';
+  } catch {
+    return false;
+  }
 }
 
 export function getInstalledVersion(): {code: number; name: string; isNative: boolean} {
@@ -75,11 +89,17 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const tag = String(data.tag_name || '').trim();
   const latestCode = parseVersionCodeFromTag(tag);
   const latestVersion = tag.replace(/^v/i, '') || installed.name;
-  const apkAsset = (data.assets || []).find((a) =>
+  const assets = data.assets || [];
+  const webAsset = assets.find(
+    (a) => String(a.name || '').toLowerCase() === 'web-bundle.zip',
+  );
+  const apkAsset = assets.find((a) =>
     String(a.name || '').toLowerCase().endsWith('.apk'),
   );
+  const webBundleUrl = webAsset?.browser_download_url ?? null;
   const apkUrl = apkAsset?.browser_download_url ?? null;
-  const hasUpdate = Boolean(apkUrl && latestCode > installed.code);
+  const canAutoOta = Boolean(webBundleUrl && supportsWebOta());
+  const hasUpdate = Boolean((webBundleUrl || apkUrl) && latestCode > installed.code);
 
   return {
     hasUpdate,
@@ -87,19 +107,27 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     currentCode: installed.code,
     latestVersion,
     latestCode,
+    webBundleUrl,
     apkUrl,
+    canAutoOta,
     releaseUrl:
       data.html_url ||
       'https://github.com/richardrg93/Estampida-Rino/releases/latest',
   };
 }
 
-export function startApkUpdate(apkUrl: string): void {
+export function startUpdate(info: UpdateCheckResult): void {
   const bridge = getNativeBridge();
-  if (bridge) {
-    bridge.downloadAndInstall(apkUrl);
-  } else {
-    window.open(apkUrl, '_blank', 'noopener,noreferrer');
+  if (info.canAutoOta && info.webBundleUrl && bridge?.applyWebUpdate) {
+    bridge.applyWebUpdate(info.webBundleUrl, info.latestCode, info.latestVersion);
+    return;
+  }
+  if (info.apkUrl) {
+    if (bridge) {
+      bridge.downloadAndInstall(info.apkUrl);
+    } else {
+      window.open(info.apkUrl, '_blank', 'noopener,noreferrer');
+    }
   }
 }
 

@@ -34,6 +34,9 @@ jobs:
       - name: Build web bundle
         run: npm run build
 
+      - name: Package OTA web-bundle.zip
+        run: (cd dist && zip -r ../web-bundle.zip .)
+
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
@@ -78,13 +81,13 @@ jobs:
           path: ${{ steps.build_apk.outputs.apk_name }}
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (APK + OTA web-bundle.zip)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.build_apk.outputs.tag }}"
           APK="${{ steps.build_apk.outputs.apk_name }}"
           MODE="${{ steps.build_apk.outputs.sign_mode }}"
-          NOTES="Compilación automática **${TAG}** (${MODE}). Descarga el archivo \`.apk\` abajo o actualiza directo desde el menú de **Estampida Rino**."
+          NOTES="Compilación automática **${TAG}** (${MODE}). Incluye actualización automática OTA (\`web-bundle.zip\`) y el instalador \`.apk\`."
           gh release delete "$TAG" --yes 2>/dev/null || true
-          gh release create "$TAG" "$APK" --title "Estampida Rino ${TAG}" --notes "$NOTES"
+          gh release create "$TAG" "$APK" "web-bundle.zip" --title "Estampida Rino ${TAG}" --notes "$NOTES"

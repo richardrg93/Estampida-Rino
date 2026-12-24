@@ -52,7 +52,7 @@ import {
 import {
   checkForAppUpdate,
   getInstalledVersion,
-  startApkUpdate,
+  startUpdate,
   subscribeUpdateStatus,
   type UpdateCheckResult,
   type UpdateDownloadStatus,
@@ -482,38 +482,65 @@ export default function App() {
     gameAudio.playCrispClick();
   }, []);
 
-  const handleCheckUpdates = useCallback(async (silent = false) => {
-    setUpdateChecking(true);
-    if (!silent) setUpdateNotice('Buscando actualización...');
-    try {
-      const res = await checkForAppUpdate();
-      setUpdateInfo(res);
-      if (!silent) {
-        setUpdateNotice(
-          res.hasUpdate
-            ? `¡Nueva versión v${res.latestVersion} lista!`
-            : `Ya tienes la última versión (v${res.currentVersion})`,
-        );
-      }
-    } catch {
-      if (!silent) {
-        setUpdateNotice('Sin conexión para buscar actualizaciones');
-      }
-    } finally {
-      setUpdateChecking(false);
-    }
-  }, []);
+  const handleInstallUpdate = useCallback(
+    (target?: UpdateCheckResult) => {
+      const info = target ?? updateInfo;
+      if (!info?.hasUpdate) return;
+      if (!target) gameAudio.playConfirmSelect();
+      setDownloadStatus({
+        status: 'downloading',
+        progress: 0,
+        message: info.canAutoOta
+          ? `Actualizando automáticamente a v${info.latestVersion}...`
+          : 'Iniciando descarga...',
+      });
+      startUpdate(info);
+    },
+    [updateInfo],
+  );
 
-  const handleInstallUpdate = useCallback(() => {
-    if (!updateInfo?.apkUrl) return;
-    gameAudio.playConfirmSelect();
-    setDownloadStatus({status: 'downloading', progress: 0, message: 'Iniciando descarga...'});
-    startApkUpdate(updateInfo.apkUrl);
-  }, [updateInfo]);
+  const handleCheckUpdates = useCallback(
+    async (silent = false) => {
+      setUpdateChecking(true);
+      if (!silent) setUpdateNotice('Buscando actualización...');
+      try {
+        const res = await checkForAppUpdate();
+        setUpdateInfo(res);
+        // Automatic instant OTA update on Start screen (no APK reinstall needed!)
+        if (
+          silent &&
+          res.hasUpdate &&
+          res.canAutoOta &&
+          gameStateRef.current.status === 'START'
+        ) {
+          handleInstallUpdate(res);
+          return;
+        }
+        if (!silent) {
+          setUpdateNotice(
+            res.hasUpdate
+              ? `¡Nueva versión v${res.latestVersion} lista!`
+              : `Ya tienes la última versión (v${res.currentVersion})`,
+          );
+        }
+      } catch {
+        if (!silent) {
+          setUpdateNotice('Sin conexión para buscar actualizaciones');
+        }
+      } finally {
+        setUpdateChecking(false);
+      }
+    },
+    [handleInstallUpdate],
+  );
 
-  // Auto-check GitHub Releases silently on launch & subscribe to native APK downloader progress
+  // Auto-check GitHub Releases silently ONCE on launch & subscribe to native OTA/APK progress
+  const hasAutoCheckedRef = useRef(false);
   useEffect(() => {
-    void handleCheckUpdates(true);
+    if (!hasAutoCheckedRef.current) {
+      hasAutoCheckedRef.current = true;
+      void handleCheckUpdates(true);
+    }
     return subscribeUpdateStatus((detail) => {
       setDownloadStatus(detail);
     });
@@ -972,13 +999,18 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    disabled={downloadStatus.status === 'downloading'}
-                    onClick={handleInstallUpdate}
+                    disabled={
+                      downloadStatus.status === 'downloading' ||
+                      downloadStatus.status === 'reloading'
+                    }
+                    onClick={() => handleInstallUpdate()}
                     className="px-3 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0">
                     <Download size={13} />
                     {downloadStatus.status === 'downloading'
                       ? `${downloadStatus.progress}%`
-                      : 'Actualizar'}
+                      : downloadStatus.status === 'reloading'
+                        ? 'Reiniciando...'
+                        : 'Actualizar'}
                   </button>
                 </div>
                 {downloadStatus.status === 'downloading' && (
