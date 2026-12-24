@@ -3,15 +3,18 @@
 import {
   Check,
   Download,
+  Gift,
   Heart,
   Info,
   Lock,
   Magnet,
   Play,
   RotateCw,
+  Shield,
   ShoppingBag,
   Sparkles,
   Swords,
+  Target,
   Trophy,
   Users,
   Vibrate,
@@ -25,6 +28,7 @@ import {getConfig, THEME} from './constants';
 import {Game} from './Game';
 import {
   LeaderboardModal,
+  MissionsModal,
   MultiplayerModal,
   type ActiveChallenge,
 } from './components/OnlineModals';
@@ -40,15 +44,28 @@ import type {FloatingPopup, RunnerHudSnapshot} from './types';
 import BackgroundMusic from './utils/BackgroundMusic';
 import {haptics} from './utils/haptics';
 import {
+  advanceMissions,
+  canClaimDailyChest,
+  claimDailyChest,
+  getDailyChallengeInfo,
+  loadDailyChest,
+  loadMissions,
+  type ActiveMission,
+  type DailyChestState,
+  type MissionMetric,
+} from './utils/missions';
+import {
   fetchOnlineLeaderboard,
   generateRoomCode,
   generateTrackSeed,
   getPlayerId,
   getPlayerNickname,
   LiveRaceRoom,
+  PublicLobbyDirectory,
   setPlayerNickname,
   submitOnlineScore,
   type LeaderboardEntry,
+  type PublicRoomListing,
   type RivalTelemetry,
   type RoomMember,
 } from './utils/multiplayer';
@@ -117,6 +134,8 @@ const INITIAL_HUD: RunnerHudSnapshot = {
   smashedCount: 0,
   runFruits: 0,
   revivedUsed: false,
+  shieldActive: false,
+  finishedRace: false,
 };
 
 function HeartIcon({filled}: {filled: boolean}) {
@@ -175,20 +194,28 @@ export default function App() {
   const [isShopOpen, setIsShopOpen] = useState(false);
   const [isMultiplayerOpen, setIsMultiplayerOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [isMissionsOpen, setIsMissionsOpen] = useState(false);
+  const [missions, setMissions] = useState<ActiveMission[]>(() => loadMissions());
+  const [dailyChest, setDailyChest] = useState<DailyChestState>(() => loadDailyChest());
+  const [missionBanner, setMissionBanner] = useState<string>('');
+  const missionBannerTimerRef = useRef<number | null>(null);
   const [shopTab, setShopTab] = useState<'animals' | 'skins' | 'worlds' | 'upgrades'>('animals');
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [reviveTrigger, setReviveTrigger] = useState(0);
 
-  // --- Online Ranking, Track Challenges & Live Multiplayer State ---
+  // --- Online Ranking, Track Challenges & Public Live Multiplayer State ---
   const [nickname, setNickname] = useState(() => getPlayerNickname());
   const [trackSeed, setTrackSeed] = useState(() => generateTrackSeed());
   const [overrideWorld, setOverrideWorld] = useState<WorldThemeId | null>(null);
   const [activeChallenge, setActiveChallenge] = useState<ActiveChallenge | null>(null);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [dailyEntries, setDailyEntries] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState('');
   const [scoreSubmittedNotice, setScoreSubmittedNotice] = useState('');
 
+  const lobbyDirRef = useRef<PublicLobbyDirectory | null>(null);
+  const [publicRooms, setPublicRooms] = useState<PublicRoomListing[]>([]);
   const roomRef = useRef<LiveRaceRoom | null>(null);
   const rivalsMapRef = useRef<Map<string, RivalTelemetry>>(new Map());
   const [roomCode, setRoomCode] = useState<string | null>(null);
@@ -197,6 +224,9 @@ export default function App() {
   const [roomError, setRoomError] = useState('');
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [raceWorldChoice, setRaceWorldChoice] = useState<WorldThemeId>('savanna');
+  const [raceGoalMeters, setRaceGoalMeters] = useState<number>(800);
+  const [activeRaceGoal, setActiveRaceGoal] = useState<number>(0);
+  const [myFinishTimeSec, setMyFinishTimeSec] = useState<number | null>(null);
   const [isLiveRace, setIsLiveRace] = useState(false);
   const [liveRivalsSnapshot, setLiveRivalsSnapshot] = useState<RivalTelemetry[]>([]);
   const [sfxMuted, setSfxMuted] = useState(false);
@@ -288,11 +318,39 @@ export default function App() {
       runWonRef.current = true;
     }
     if (gameState.status === 'GAME_OVER') {
-      gameAudio.playDefeatMotif();
+      if (hud.finishedRace) {
+        gameAudio.playPowerupChime();
+      } else {
+        gameAudio.playDefeatMotif();
+      }
       try {
         localStorage.setItem('rhino_stampede_best_score', String(bestScoreRef.current));
       } catch {
         // Ignore storage errors
+      }
+      // Bonus fruits for crossing the Multiplayer Finish Line!
+      if (isLiveRace && hud.finishedRace) {
+        const won = liveRivalsSnapshot.every(
+          (r) => !r.finished || (myFinishTimeSec !== null && (r.finishTimeSec ?? 9999) > myFinishTimeSec),
+        );
+        const prize = won ? 25 : 10;
+        setProgress((prev) => {
+          const next = {...prev, fruits: prev.fruits + prize};
+          saveProgress(next);
+          return next;
+        });
+      }
+      // Re-advertise public room as waiting if host finished
+      if (isRoomHost && roomCode && lobbyDirRef.current) {
+        void lobbyDirRef.current.advertiseRoom({
+          code: roomCode,
+          hostPlayerId: getPlayerId(),
+          hostNickname: nickname,
+          worldId: raceWorldChoice,
+          goalMeters: raceGoalMeters,
+          playerCount: Math.max(1, roomMembers.length),
+          status: 'waiting',
+        });
       }
       // Submit score automatically to online leaderboard (non-blocking)
       if (gameState.score >= 100) {
@@ -369,6 +427,7 @@ export default function App() {
         worldId?: WorldThemeId | null;
         challenge?: ActiveChallenge | null;
         liveRace?: boolean;
+        goalMeters?: number;
       },
     ) => {
       levelStartScoreRef.current = score;
@@ -379,6 +438,7 @@ export default function App() {
       setIsShopOpen(false);
       setIsMultiplayerOpen(false);
       setIsLeaderboardOpen(false);
+      setIsMissionsOpen(false);
       setVisibleToast(null);
       setPopups([]);
       setScoreSubmittedNotice('');
@@ -389,16 +449,21 @@ export default function App() {
       setActiveChallenge(opts?.challenge ?? null);
       const nextLive = Boolean(opts?.liveRace);
       setIsLiveRace(nextLive);
+      setActiveRaceGoal(nextLive ? (opts?.goalMeters ?? 800) : 0);
+      setMyFinishTimeSec(null);
       if (nextLive) {
         rivalsMapRef.current.clear();
         setLiveRivalsSnapshot([]);
       }
 
+      const startHearts =
+        getConfig('startingLives') + (progress.equippedAnimal === 'rhino' ? 1 : 0);
       setHud({
         ...INITIAL_HUD,
         bestScore: bestScoreRef.current,
-        hearts: getConfig('startingLives'),
-        maxHearts: getConfig('startingLives'),
+        hearts: startHearts,
+        maxHearts: startHearts,
+        shieldActive: progress.equippedAnimal === 'stego',
       });
       Object.assign(sharedInputRef.current, createInitialInputSnapshot());
       setGameState((prev) => ({
@@ -435,14 +500,78 @@ export default function App() {
     setIsShopOpen(false);
     setIsMultiplayerOpen(false);
     setIsLeaderboardOpen(false);
+    setIsMissionsOpen(false);
     setActiveChallenge(null);
     setOverrideWorld(null);
     setIsLiveRace(false);
+    setActiveRaceGoal(0);
     setVisibleToast(null);
     setPopups([]);
     gameAudio.playCrispClick();
     setGameState((prev) => ({...prev, status: 'START'}));
   }, []);
+
+  const handleMissionEvent = useCallback((metric: MissionMetric, delta: number) => {
+    setMissions((prev) => {
+      const res = advanceMissions(prev, metric, delta);
+      if (res.completed.length > 0 && res.totalReward > 0) {
+        setProgress((p) => {
+          const next = {...p, fruits: p.fruits + res.totalReward};
+          saveProgress(next);
+          return next;
+        });
+        gameAudio.playPowerupChime();
+        haptics.pickup();
+        const first = res.completed[0];
+        setMissionBanner(`🎯 ¡MISIÓN CUMPLIDA! ${first.title} (+${res.totalReward} 🍊)`);
+        if (missionBannerTimerRef.current !== null) {
+          window.clearTimeout(missionBannerTimerRef.current);
+        }
+        missionBannerTimerRef.current = window.setTimeout(() => {
+          setMissionBanner('');
+          missionBannerTimerRef.current = null;
+        }, 2800);
+      }
+      return res.next;
+    });
+  }, []);
+
+  const handleClaimDailyChest = useCallback(() => {
+    const res = claimDailyChest();
+    if (!res.claimed) return;
+    setDailyChest(res.state);
+    setProgress((p) => {
+      const next = {...p, fruits: p.fruits + res.reward};
+      saveProgress(next);
+      return next;
+    });
+    gameAudio.playPowerupChime();
+    haptics.stampede();
+    setMissionBanner(`🎁 ¡COFRE DIARIO! +${res.reward} 🍊 (Día ${res.state.streak}/7)`);
+    if (missionBannerTimerRef.current !== null) {
+      window.clearTimeout(missionBannerTimerRef.current);
+    }
+    missionBannerTimerRef.current = window.setTimeout(() => {
+      setMissionBanner('');
+      missionBannerTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const handlePlayDailyTrack = useCallback(() => {
+    const daily = getDailyChallengeInfo();
+    startRun(1, 0, {
+      seed: daily.seed,
+      worldId: daily.world.id,
+      challenge: {
+        targetNickname: `Pista del Día (${daily.dateStr})`,
+        targetScore: dailyEntries[0]?.score ?? 0,
+        trackSeed: daily.seed,
+        worldId: daily.world.id,
+        isDaily: true,
+      },
+      liveRace: false,
+    });
+  }, [dailyEntries, startRun]);
 
   const handleChangeNickname = useCallback((val: string) => {
     setNickname(val);
@@ -454,8 +583,13 @@ export default function App() {
     setLeaderboardLoading(true);
     setLeaderboardError('');
     try {
-      const list = await fetchOnlineLeaderboard(25);
-      setLeaderboardEntries(list);
+      const daily = getDailyChallengeInfo();
+      const [globalList, todayList] = await Promise.all([
+        fetchOnlineLeaderboard(25),
+        fetchOnlineLeaderboard(20, daily.seed),
+      ]);
+      setLeaderboardEntries(globalList);
+      setDailyEntries(todayList);
     } catch {
       setLeaderboardError('Sin conexión para cargar el ranking online');
     } finally {
@@ -472,6 +606,7 @@ export default function App() {
   const handleLeaveRoom = useCallback(() => {
     roomRef.current?.disconnect();
     roomRef.current = null;
+    void lobbyDirRef.current?.stopAdvertising();
     rivalsMapRef.current.clear();
     setLiveRivalsSnapshot([]);
     setRoomCode(null);
@@ -480,7 +615,51 @@ export default function App() {
     setRoomError('');
     setRoomMembers([]);
     setIsLiveRace(false);
+    setActiveRaceGoal(0);
   }, []);
+
+  // Subscribe to live Public Rooms Directory whenever Multiplayer modal is open or hosting a room
+  useEffect(() => {
+    if (!isMultiplayerOpen && !roomCode) {
+      if (lobbyDirRef.current) {
+        lobbyDirRef.current.disconnect();
+        lobbyDirRef.current = null;
+      }
+      return;
+    }
+    if (!lobbyDirRef.current) {
+      const dir = new PublicLobbyDirectory();
+      lobbyDirRef.current = dir;
+      dir.subscribe((rooms) => {
+        setPublicRooms(rooms);
+      });
+    }
+  }, [isMultiplayerOpen, roomCode]);
+
+  // Keep public room advertisement synced with host settings & player count
+  useEffect(() => {
+    if (isRoomHost && roomCode && roomStatus === 'connected' && lobbyDirRef.current) {
+      void lobbyDirRef.current.advertiseRoom({
+        code: roomCode,
+        hostPlayerId: getPlayerId(),
+        hostNickname: nickname,
+        worldId: raceWorldChoice,
+        goalMeters: raceGoalMeters,
+        playerCount: Math.max(1, roomMembers.length),
+        status: isLiveRace && gameState.status === 'PLAYING' ? 'racing' : 'waiting',
+      });
+    }
+  }, [
+    isRoomHost,
+    roomCode,
+    roomStatus,
+    nickname,
+    raceWorldChoice,
+    raceGoalMeters,
+    roomMembers.length,
+    isLiveRace,
+    gameState.status,
+  ]);
 
   const connectRoom = useCallback(
     (code: string, host: boolean) => {
@@ -504,6 +683,7 @@ export default function App() {
             worldId: payload.worldId,
             challenge: null,
             liveRace: true,
+            goalMeters: payload.goalMeters || 800,
           });
         },
         onRivalUpdate: (telemetry) => {
@@ -512,7 +692,7 @@ export default function App() {
         },
       });
     },
-    [handleLeaveRoom, nickname, progress.equippedSkin, startRun],
+    [handleLeaveRoom, nickname, progress.equippedSkin, progress.equippedAnimal, startRun],
   );
 
   const handleCreateRoom = useCallback(() => {
@@ -533,14 +713,15 @@ export default function App() {
     const room = roomRef.current;
     if (!room || !room.isHost) return;
     const seed = generateTrackSeed();
-    await room.broadcastRaceStart(seed, raceWorldChoice);
+    await room.broadcastRaceStart(seed, raceWorldChoice, raceGoalMeters);
     startRun(1, 0, {
       seed,
       worldId: raceWorldChoice,
       challenge: null,
       liveRace: true,
+      goalMeters: raceGoalMeters,
     });
-  }, [raceWorldChoice, startRun]);
+  }, [raceWorldChoice, raceGoalMeters, startRun]);
 
   const handleLiveTelemetry = useCallback(
     (
@@ -552,9 +733,14 @@ export default function App() {
         hearts: number;
         stampede: boolean;
         ended: boolean;
+        finished?: boolean;
+        finishTimeSec?: number;
       },
       force = false,
     ) => {
+      if (snap.finished && snap.finishTimeSec != null) {
+        setMyFinishTimeSec(snap.finishTimeSec);
+      }
       if (!isLiveRace || !roomRef.current) return;
       roomRef.current.sendTelemetry(
         {
@@ -569,10 +755,11 @@ export default function App() {
     [isLiveRace, nickname, progress.equippedSkin, progress.equippedAnimal],
   );
 
-  // Clean up Realtime room on unmount
+  // Clean up Realtime room & public lobby directory on unmount
   useEffect(() => {
     return () => {
       roomRef.current?.disconnect();
+      lobbyDirRef.current?.disconnect();
     };
   }, []);
 
@@ -810,7 +997,11 @@ export default function App() {
   // Native Android Back button integration (dispatched by MainActivity.java)
   useEffect(() => {
     const onAndroidBack = (ev: Event) => {
-      if (isMultiplayerOpen) {
+      if (isMissionsOpen) {
+        ev.preventDefault();
+        setIsMissionsOpen(false);
+        gameAudio.playCrispClick();
+      } else if (isMultiplayerOpen) {
         ev.preventDefault();
         setIsMultiplayerOpen(false);
         gameAudio.playCrispClick();
@@ -841,7 +1032,7 @@ export default function App() {
     };
     window.addEventListener('android-back', onAndroidBack);
     return () => window.removeEventListener('android-back', onAndroidBack);
-  }, [isMultiplayerOpen, isLeaderboardOpen, isShopOpen, isHowToPlayOpen, isGameMenuOpen, handleQuitToMenu]);
+  }, [isMissionsOpen, isMultiplayerOpen, isLeaderboardOpen, isShopOpen, isHowToPlayOpen, isGameMenuOpen, handleQuitToMenu]);
 
   // --- PLAYGROUND SDK SCORE & LIFECYCLE REPORTING ---
   usePlaygroundGameLifecycle(gameState, sdk);
@@ -864,8 +1055,10 @@ export default function App() {
     !isHowToPlayOpen &&
     !isShopOpen &&
     !isMultiplayerOpen &&
-    !isLeaderboardOpen;
+    !isLeaderboardOpen &&
+    !isMissionsOpen;
   const furyFull = hud.fury >= 100 && !hud.stampedeActive;
+  const dailyChestReady = canClaimDailyChest(dailyChest);
   const activeAnimalDef = getAnimalById(progress.equippedAnimal);
   const activeSkin = getSkinById(progress.equippedSkin);
   const activeWorld = getWorldById(overrideWorld ?? progress.equippedWorld);
@@ -891,22 +1084,38 @@ export default function App() {
         {
           playerId: myPlayerId,
           nickname: `${nickname} (Tú)`,
+          animalEmoji: activeAnimalDef.emoji,
           distance: hud.distance,
           score: hud.score,
           hearts: hud.hearts,
           ended: gameState.status === 'GAME_OVER',
+          finished: hud.finishedRace,
+          finishTimeSec: myFinishTimeSec ?? undefined,
           isMe: true,
         },
         ...liveRivalsSnapshot.map((r) => ({
           playerId: r.playerId,
           nickname: r.nickname,
+          animalEmoji: getAnimalById(r.animalId ?? 'rhino').emoji,
           distance: r.distance,
           score: r.score,
           hearts: r.hearts,
           ended: r.ended,
+          finished: Boolean(r.finished),
+          finishTimeSec: r.finishTimeSec,
           isMe: false,
         })),
-      ].sort((a, b) => Number(a.ended) - Number(b.ended) || b.score - a.score)
+      ].sort((a, b) => {
+        // 1) Finishers rank first by fastest finishTimeSec!
+        if (a.finished !== b.finished) return a.finished ? -1 : 1;
+        if (a.finished && b.finished) {
+          return (a.finishTimeSec ?? 9999) - (b.finishTimeSec ?? 9999);
+        }
+        // 2) Active racers rank above KO'd racers
+        if (a.ended !== b.ended) return a.ended ? 1 : -1;
+        // 3) Furthest distance leads the race
+        return b.distance - a.distance || b.score - a.score;
+      })
     : [];
   const stampedeDuration = getEffectiveStampedeDuration(progress);
   const magnetDuration = getEffectiveMagnetDuration(progress);
@@ -954,13 +1163,16 @@ export default function App() {
         <header className="w-full max-w-full overflow-x-hidden flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 px-2 sm:px-3 py-1.5 bg-[#2e180c]/90 border-b border-amber-600/50 z-20 shrink-0">
           {/* Left Readouts: Hearts, Score, Distance, Combo */}
           <div className="flex flex-wrap min-w-0 items-center gap-1 sm:gap-2">
-            {/* 3 Hearts */}
+            {/* Hearts (+ Stegosaurus Shield icon when active!) */}
             <div
               className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-500/40 shrink-0"
               aria-label={`Corazones: ${hud.hearts}`}>
               {Array.from({length: hud.maxHearts}).map((_, idx) => (
                 <HeartIcon key={idx} filled={idx < hud.hearts} />
               ))}
+              {hud.shieldActive && (
+                <Shield size={14} className="text-cyan-300 ml-0.5 shrink-0" />
+              )}
             </div>
 
             {/* Score */}
@@ -1062,7 +1274,12 @@ export default function App() {
           externalInputRef={sharedInputRef}
           touchRef={touchRef}
           isPausedOverlay={
-            isGameMenuOpen || isHowToPlayOpen || isShopOpen || isMultiplayerOpen || isLeaderboardOpen
+            isGameMenuOpen ||
+            isHowToPlayOpen ||
+            isShopOpen ||
+            isMultiplayerOpen ||
+            isLeaderboardOpen ||
+            isMissionsOpen
           }
           assistOnRef={assistOnRef}
           bestScoreRef={bestScoreRef}
@@ -1071,9 +1288,11 @@ export default function App() {
           activeSkin={activeSkin}
           activeWorld={activeWorld}
           trackSeed={trackSeed}
+          raceGoalMeters={activeRaceGoal}
           rivalsRef={isLiveRace ? rivalsMapRef : undefined}
           rivalRoster={rivalRoster}
           onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
+          onMissionEvent={handleMissionEvent}
           stampedeDuration={stampedeDuration}
           magnetDuration={magnetDuration}
           fruitFuryGain={fruitFuryGain}
@@ -1143,25 +1362,56 @@ export default function App() {
             </div>
           )}
 
-        {/* Live Multiplayer Race Standings Strip OR Active Track Challenge Target */}
+        {/* Live Multiplayer Race MINI-MAP & Finish Track Bar OR Active Track Challenge */}
         {gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen && (
           <>
-            {isLiveRace && liveStandings.length > 0 && (
-              <div className="absolute top-2 left-2 right-2 flex flex-wrap justify-center gap-1.5 pointer-events-none z-20">
-                {liveStandings.slice(0, 4).map((p, idx) => (
-                  <div
-                    key={p.playerId}
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-black border shadow-sm tabular-nums ${
-                      p.isMe
-                        ? 'bg-cyan-400/95 text-slate-950 border-white'
-                        : p.ended
-                          ? 'bg-zinc-900/80 text-zinc-400 border-zinc-600'
-                          : 'bg-[#2e180c]/85 text-amber-100 border-amber-400/70'
-                    }`}>
-                    {idx + 1}º {p.nickname.slice(0, 12)} · {p.distance}m{' '}
-                    {p.ended ? 'KO' : `♥${p.hearts}`}
+            {isLiveRace && activeRaceGoal > 0 && liveStandings.length > 0 && (
+              <div className="absolute top-2 left-3 right-3 flex flex-col items-center gap-1 pointer-events-none z-20">
+                {/* Horizontal Track Mini-Map (0m -> 🏁 Finish Line) */}
+                <div className="w-full max-w-md rounded-full bg-[#1a0d07]/85 border border-cyan-400/70 px-3 py-1.5 shadow-lg">
+                  <div className="relative w-full h-3 flex items-center">
+                    <div className="w-full h-1.5 rounded-full bg-amber-950/90 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-100"
+                        style={{
+                          width: `${Math.min(100, Math.round((hud.distance / activeRaceGoal) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="absolute right-0 -top-1 text-xs">🏁</span>
+                    {liveStandings.map((p) => {
+                      const pct = Math.min(96, Math.max(2, (p.distance / activeRaceGoal) * 96));
+                      return (
+                        <span
+                          key={p.playerId}
+                          className={`absolute -top-1.5 -translate-x-1/2 text-sm transition-all duration-100 ${
+                            p.isMe ? 'scale-125 z-10 drop-shadow-[0_0_6px_rgba(34,211,238,0.95)]' : 'opacity-90'
+                          }`}
+                          style={{left: `${pct}%`}}>
+                          {p.animalEmoji}
+                        </span>
+                      );
+                    })}
                   </div>
-                ))}
+                </div>
+                <div className="flex flex-wrap justify-center gap-1">
+                  {liveStandings.slice(0, 4).map((p, idx) => (
+                    <div
+                      key={p.playerId}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black border tabular-nums ${
+                        p.isMe
+                          ? 'bg-cyan-400/95 text-slate-950 border-white'
+                          : p.finished
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-100'
+                            : p.ended
+                              ? 'bg-zinc-900/80 text-zinc-400 border-zinc-600'
+                              : 'bg-[#2e180c]/85 text-amber-100 border-amber-400/70'
+                      }`}>
+                      {idx + 1}º {p.animalEmoji} {p.nickname.slice(0, 10)} · {p.distance}/{activeRaceGoal}m{' '}
+                      {p.finished ? '🏁' : p.ended ? 'KO' : `♥${p.hearts}`}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             {activeChallenge && !isLiveRace && (
@@ -1179,6 +1429,15 @@ export default function App() {
               </div>
             )}
           </>
+        )}
+
+        {/* Celebratory Live Mission Complete / Daily Chest Banner */}
+        {missionBanner && (
+          <div className="absolute bottom-24 left-3 right-3 flex justify-center pointer-events-none z-30">
+            <div className="px-3.5 py-1.5 rounded-full bg-emerald-400 text-slate-950 border-2 border-emerald-100 text-xs font-black shadow-xl">
+              {missionBanner}
+            </div>
+          </div>
         )}
 
         {/* Brief Upper Smash / Fruit Toast (never blocks rhino center sightline) */}
@@ -1265,7 +1524,8 @@ export default function App() {
         !isHowToPlayOpen &&
         !isShopOpen &&
         !isMultiplayerOpen &&
-        !isLeaderboardOpen && (
+        !isLeaderboardOpen &&
+        !isMissionsOpen && (
         <MenuOverlay
           tone="neutral"
           zIndex={40}
@@ -1319,11 +1579,14 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     gameAudio.playCrispClick();
-                    setIsHowToPlayOpen(true);
+                    setIsMissionsOpen(true);
                   }}
-                  className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm font-extrabold flex items-center justify-center gap-1.5 border border-amber-500/60 cursor-pointer">
-                  <Info size={17} />
-                  Cómo jugar
+                  className="relative w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm font-black flex items-center justify-center gap-1.5 border border-amber-400/70 cursor-pointer">
+                  {dailyChestReady ? <Gift size={17} className="text-emerald-300" /> : <Target size={17} />}
+                  {dailyChestReady ? 'Cofre / Misiones' : 'Misiones'}
+                  {dailyChestReady && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#331a0d] animate-ping" />
+                  )}
                 </button>
               </div>
               <div className="w-full grid grid-cols-2 gap-2">
@@ -1335,16 +1598,26 @@ export default function App() {
                   }}
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-cyan-600/85 hover:bg-cyan-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 border border-cyan-300/70 cursor-pointer">
                   <Users size={16} />
-                  Multijugador
+                  Salas Públicas
                 </button>
                 <button
                   type="button"
                   onClick={handleOpenLeaderboard}
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-fuchsia-700/85 hover:bg-fuchsia-600 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 border border-fuchsia-300/70 cursor-pointer">
                   <Trophy size={16} />
-                  Ranking Online
+                  Ranking / Diario
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(true);
+                }}
+                className="w-full py-1.5 rounded-xl bg-[#3f2010] hover:bg-[#542b15] text-amber-200 text-xs font-extrabold flex items-center justify-center gap-1.5 border border-amber-600/40 cursor-pointer">
+                <Info size={14} />
+                Cómo jugar · Habilidad: {activeAnimalDef.perk}
+              </button>
             </div>
 
             {/* Compact Color Legend & Dual-Input Hint (hidden on ultra-short landscape) */}
@@ -1717,8 +1990,8 @@ export default function App() {
                         <div className="text-xs font-black text-amber-100 leading-tight">
                           {animal.name}
                         </div>
-                        <div className="text-[10px] text-amber-200/75 leading-snug">
-                          {animal.subtitle}
+                        <div className="text-[10px] font-bold text-emerald-300 leading-snug">
+                          {animal.perk}
                         </div>
                       </div>
                       {!equipped && (
@@ -1923,11 +2196,26 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* LIVE MULTIPLAYER LOBBY MODAL */}
+      {/* MISSIONS & DAILY CHEST MODAL */}
+      {isMissionsOpen && (
+        <MissionsModal
+          missions={missions}
+          dailyChest={dailyChest}
+          onClaimDailyChest={handleClaimDailyChest}
+          onPlayDailyTrack={handlePlayDailyTrack}
+          onClose={() => {
+            gameAudio.playCrispClick();
+            setIsMissionsOpen(false);
+          }}
+        />
+      )}
+
+      {/* LIVE MULTIPLAYER PUBLIC LOBBY MODAL */}
       {isMultiplayerOpen && (
         <MultiplayerModal
           nickname={nickname}
           onChangeNickname={handleChangeNickname}
+          publicRooms={publicRooms}
           roomCode={roomCode}
           isHost={isRoomHost}
           roomStatus={roomStatus}
@@ -1935,6 +2223,8 @@ export default function App() {
           members={roomMembers}
           selectedWorld={raceWorldChoice}
           onSelectWorld={setRaceWorldChoice}
+          goalMeters={raceGoalMeters}
+          onSelectGoalMeters={setRaceGoalMeters}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onStartRace={() => {
@@ -1948,17 +2238,19 @@ export default function App() {
         />
       )}
 
-      {/* ONLINE LEADERBOARD & TRACK CHALLENGES MODAL */}
+      {/* ONLINE LEADERBOARD & DAILY TRACK MODAL */}
       {isLeaderboardOpen && (
         <LeaderboardModal
           nickname={nickname}
           onChangeNickname={handleChangeNickname}
           entries={leaderboardEntries}
+          dailyEntries={dailyEntries}
           loading={leaderboardLoading}
           error={leaderboardError}
           onRefresh={() => {
             void handleLoadLeaderboard();
           }}
+          onPlayDailyTrack={handlePlayDailyTrack}
           onChallengeEntry={(entry) => {
             startRun(1, 0, {
               seed: entry.track_seed,
@@ -1992,14 +2284,22 @@ export default function App() {
         />
       )}
 
-      {/* Game Over Screen with Revive + Live Race / Challenge Summary + Instant Restart */}
-      {gameState.status === 'GAME_OVER' && !isShopOpen && !isMultiplayerOpen && !isLeaderboardOpen && (
+      {/* Game Over / Race Finish Screen */}
+      {gameState.status === 'GAME_OVER' &&
+        !isShopOpen &&
+        !isMultiplayerOpen &&
+        !isLeaderboardOpen &&
+        !isMissionsOpen && (
         <MenuOverlay tone="danger" zIndex={50} backdropClassName="bg-black/75">
           <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331610] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h2
-              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300"
+              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300 text-center"
               style={{fontFamily: THEME.fontDisplay}}>
-              FIN DE LA ESTAMPIDA
+              {isLiveRace && hud.finishedRace
+                ? liveStandings[0]?.isMe
+                  ? '🏆 ¡GANASTE LA CARRERA!'
+                  : '🏁 ¡CRUZASTE LA META!'
+                : 'FIN DE LA ESTAMPIDA'}
             </h2>
 
             <div className="w-full grid grid-cols-2 gap-2 text-center">
@@ -2041,26 +2341,36 @@ export default function App() {
               </div>
             </div>
 
-            {/* Online Score / Challenge / Live Race Result Banner */}
+            {/* Online Score / Challenge / Live Race Podium Banner */}
             {isLiveRace && liveStandings.length > 0 && (
-              <div className="w-full rounded-xl bg-cyan-950/80 border border-cyan-400/70 p-2.5 space-y-1">
+              <div className="w-full rounded-xl bg-cyan-950/85 border border-cyan-400/75 p-2.5 space-y-1">
                 <div className="text-xs font-black text-cyan-200 text-center">
-                  🏁 RESULTADO DE CARRERA (Sala {roomCode})
+                  🏁 PODIO DE CARRERA ({activeRaceGoal}m · Sala {roomCode})
                 </div>
                 {liveStandings.map((p, idx) => (
                   <div
                     key={p.playerId}
-                    className={`flex items-center justify-between text-xs font-extrabold px-2 py-0.5 rounded ${
+                    className={`flex items-center justify-between text-xs font-extrabold px-2 py-1 rounded ${
                       p.isMe ? 'bg-cyan-400/25 text-white' : 'text-cyan-100/85'
                     }`}>
                     <span>
-                      {idx === 0 ? '🏆 1º' : `${idx + 1}º`} {p.nickname}
+                      {idx === 0 ? '🏆 1º' : idx === 1 ? '🥈 2º' : idx === 2 ? '🥉 3º' : `${idx + 1}º`}{' '}
+                      {p.animalEmoji} {p.nickname}
                     </span>
                     <span className="tabular-nums">
-                      {p.score.toLocaleString()} pts {!p.ended && !p.isMe ? '(corriendo...)' : ''}
+                      {p.finished
+                        ? `🏁 ${p.finishTimeSec ?? ''}s`
+                        : p.ended
+                          ? `${p.distance}m (KO)`
+                          : `${p.distance}m (corriendo...)`}
                     </span>
                   </div>
                 ))}
+                {hud.finishedRace && (
+                  <div className="text-[11px] font-black text-emerald-300 text-center pt-0.5">
+                    Premio de meta: +{liveStandings[0]?.isMe ? 25 : 10} 🍊
+                  </div>
+                )}
               </div>
             )}
             {activeChallenge && !isLiveRace && (

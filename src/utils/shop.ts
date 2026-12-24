@@ -493,6 +493,7 @@ export interface AnimalDef {
   readonly id: AnimalId;
   readonly name: string;
   readonly subtitle: string;
+  readonly perk: string;
   readonly price: number;
   readonly emoji: string;
   readonly previewBg: string;
@@ -503,6 +504,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'rhino',
     name: 'Rinoceronte',
     subtitle: 'El clásico tanque acorazado',
+    perk: '❤️ +1 vida extra (6 corazones)',
     price: 0,
     emoji: '🦏',
     previewBg: 'linear-gradient(135deg, #64748b 0%, #334155 100%)',
@@ -511,6 +513,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'wolf',
     name: 'Lobo Salvaje',
     subtitle: 'Veloz cazador de la manada ¡GRATIS!',
+    perk: '💨 Giros +25% más rápidos',
     price: 0,
     emoji: '🐺',
     previewBg: 'linear-gradient(135deg, #475569 0%, #1e293b 60%, #38bdf8 100%)',
@@ -519,6 +522,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'trex',
     name: 'T-Rex',
     subtitle: 'Rey dinosaurio jurásico ¡GRATIS!',
+    perk: '💥 Salto alto + pisotón rompe-cajas',
     price: 0,
     emoji: '🦖',
     previewBg: 'linear-gradient(135deg, #15803d 0%, #14532d 60%, #f59e0b 100%)',
@@ -527,6 +531,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'triceratops',
     name: 'Triceratops',
     subtitle: 'Dinosaurio con 3 cuernos demoledores',
+    perk: '⚡ +25% más Furia al romper',
     price: 35,
     emoji: '🦕',
     previewBg: 'linear-gradient(135deg, #0d9488 0%, #115e59 60%, #f97316 100%)',
@@ -535,6 +540,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'stego',
     name: 'Estegosaurio',
     subtitle: 'Dinosaurio con placas y cola con púas',
+    perk: '🛡️ Empieza con 1 escudo gratis',
     price: 60,
     emoji: '🦖',
     previewBg: 'linear-gradient(135deg, #0284c7 0%, #1e3a8a 60%, #4ade80 100%)',
@@ -543,6 +549,7 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     id: 'lion',
     name: 'León Real',
     subtitle: 'Rey melenudo de la sabana',
+    perk: '👑 +20% puntaje en todo',
     price: 90,
     emoji: '🦁',
     previewBg: 'linear-gradient(135deg, #d97706 0%, #92400e 60%, #fde047 100%)',

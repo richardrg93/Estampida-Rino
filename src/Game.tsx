@@ -34,6 +34,7 @@ import type {
 } from './types';
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
 import {haptics} from './utils/haptics';
+import type {MissionMetric} from './utils/missions';
 import type {RivalTelemetry} from './utils/multiplayer';
 import {
   getSkinById,
@@ -211,6 +212,7 @@ interface SceneProps {
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
   trackSeed: number;
+  raceGoalMeters?: number;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
@@ -221,7 +223,10 @@ interface SceneProps {
     hearts: number;
     stampede: boolean;
     ended: boolean;
+    finished?: boolean;
+    finishTimeSec?: number;
   }, force?: boolean) => void;
+  onMissionEvent?: (metric: MissionMetric, delta: number) => void;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -317,6 +322,12 @@ function getObstacleBounds(kind: ObstacleKind, scale = 1) {
       return {halfW: 0.95, halfH: 1.08, halfD: 0.95};
     case 'explorer':
       return {halfW: 0.78, halfH: 1.15, halfD: 0.78};
+    case 'jeep':
+      return {halfW: 1.18, halfH: 1.45, halfD: 1.55};
+    case 'rollingBoulder':
+      return {halfW: 1.0, halfH: 1.08, halfD: 1.0};
+    case 'finishLine':
+      return {halfW: 6.0, halfH: 5.5, halfD: 0.8};
   }
 }
 
@@ -336,7 +347,8 @@ function isLargeStructure(kind: ObstacleKind): boolean {
     kind === 'campGate' ||
     kind === 'sandstone' ||
     kind === 'boulderGiant' ||
-    kind === 'barricade'
+    kind === 'barricade' ||
+    kind === 'jeep'
   );
 }
 
@@ -345,7 +357,9 @@ function isHazard(kind: ObstacleKind): boolean {
     kind === 'boulder' ||
     kind === 'boulderGiant' ||
     kind === 'mud' ||
-    kind === 'barricade'
+    kind === 'barricade' ||
+    kind === 'jeep' ||
+    kind === 'rollingBoulder'
   );
 }
 
@@ -375,6 +389,10 @@ function getDebrisColors(kind: ObstacleKind): string[] {
       return ['#06b6d4', '#67e8f9', '#f8fafc'];
     case 'explorer':
       return ['#15803d', '#ef4444', '#4ade80'];
+    case 'jeep':
+      return ['#dc2626', '#f8fafc', '#18181b', '#fbbf24'];
+    case 'rollingBoulder':
+      return ['#e5e7eb', '#ff2e4c', '#64748b'];
     default:
       return ['#d18a3f', '#f0b662'];
   }
@@ -457,9 +475,11 @@ function Scene({
   activeSkin,
   activeWorld,
   trackSeed,
+  raceGoalMeters = 0,
   rivalsRef,
   rivalRoster,
   onLiveTelemetry,
+  onMissionEvent,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -548,6 +568,9 @@ function Scene({
   const waveCountRef = useRef(0);
   const waveRngRef = useRef<() => number>(createSeededRng(trackSeed || 1337));
   const nextMilestoneDistRef = useRef(getConfig('gauntletInterval'));
+  const finishSpawnedRef = useRef(false);
+  const raceStartMsRef = useRef<number>(0);
+  const lastMissionDistStepRef = useRef(0);
 
   // Scenery chunk refs
   const chunkRefs = useRef<Array<THREE.Group | null>>([]);
@@ -657,8 +680,10 @@ function Scene({
     speed: getConfig('baseSpeed'),
     distance: 0,
     scoreFloat: 0,
-    hearts: getConfig('startingLives'),
-    maxHearts: getConfig('startingLives'),
+    hearts: getConfig('startingLives') + (activeAnimal === 'rhino' ? 1 : 0),
+    maxHearts: getConfig('startingLives') + (activeAnimal === 'rhino' ? 1 : 0),
+    shieldActive: activeAnimal === 'stego',
+    finishedRace: false,
     invulnTimer: 0,
     combo: 1,
     comboTimer: 0,
@@ -827,6 +852,8 @@ function Scene({
         smashedCount: s.smashedCount,
         runFruits: s.runFruits,
         revivedUsed: s.revivedUsed,
+        shieldActive: s.shieldActive,
+        finishedRace: s.finishedRace,
       });
     },
     [bestScoreRef, onHudUpdate, stampedeDuration],
@@ -975,6 +1002,20 @@ function Scene({
           added.push(makeObs('fruit', 0, zBase - 1.5));
           added.push(makeObs('boulder', -side * 3.6, zBase));
           added.push(makeObs('mud', side * 3.6, zBase - 11));
+        }
+
+        // Dynamic Safari Jeep or Rolling Boulder challenge!
+        if (s.distance > 160 && rand() < 0.28) {
+          const isJeep = s.distance > 220 && rand() < 0.5;
+          const dir = rand() > 0.5 ? 1 : -1;
+          const dyn = makeObs(
+            isJeep ? 'jeep' : 'rollingBoulder',
+            dir > 0 ? -3.4 : 3.4,
+            zBase - 13,
+          );
+          dyn.moveDir = dir;
+          dyn.moveSpeed = isJeep ? 3.2 : 3.8;
+          added.push(dyn);
         }
 
         // Occasional Safari Explorer waving in the corridor (cartoon launch for +2 fruits!)
@@ -1288,6 +1329,9 @@ function Scene({
       1.25,
     );
 
+    const scoreMult = activeAnimal === 'lion' ? 1.2 : 1.0;
+    const furyMult = activeAnimal === 'triceratops' ? 1.25 : 1.0;
+
     // Activate Stampede Mode at 100% Fury!
     if (activeRun && stampedePressed && s.fury >= 100 && !s.stampedeActive) {
       s.stampedeActive = true;
@@ -1300,6 +1344,7 @@ function Scene({
       gameAudio.playPowerupChime();
       gameAudio.playJumpLandingThud();
       haptics.stampede();
+      onMissionEvent?.('stampede', 1);
       spawnDust(s.rhinoX, 0.2, 0, 18, '#ffcf3d', 1.85, 1.35);
       pushHud('');
     }
@@ -1331,10 +1376,11 @@ function Scene({
       s.invulnTimer = Math.max(0, s.invulnTimer - dt);
     }
 
-    // Snappy lateral steering clamped inside dirt corridor
+    // Snappy lateral steering clamped inside dirt corridor (Wolf perk: +25% faster steering!)
     const maxLatX = getConfig('corridorHalfWidth') - 0.85;
+    const steerBoost = activeAnimal === 'wolf' ? 1.25 : 1.0;
     s.rhinoX = THREE.MathUtils.clamp(
-      s.rhinoX + s.steerSmoothed * getConfig('lateralSpeed') * dt,
+      s.rhinoX + s.steerSmoothed * getConfig('lateralSpeed') * steerBoost * dt,
       -maxLatX,
       maxLatX,
     );
@@ -1354,7 +1400,8 @@ function Scene({
     }
 
     if (s.jumpBuffer > 0 && s.coyoteTimer > 0 && activeRun) {
-      s.rhinoVy = getConfig('jumpVelocity');
+      // T-Rex perk: +14% higher jump!
+      s.rhinoVy = getConfig('jumpVelocity') * (activeAnimal === 'trex' ? 1.14 : 1.0);
       s.grounded = false;
       s.coyoteTimer = 0;
       s.jumpBuffer = 0;
@@ -1381,6 +1428,29 @@ function Scene({
         // Heavy billowing savanna dust burst on jump landing
         spawnDust(s.rhinoX, 0.08, 0.2, 22, '#e8be85', 1.65 * impactScale, 1.55);
         spawnDust(s.rhinoX, 0.05, 0.1, 8, '#c99357', 2.0, 1.2);
+        // T-Rex Seismic Stomp perk: landing shatters nearby destructibles!
+        if (activeAnimal === 'trex' && activeRun) {
+          let stomped = 0;
+          for (const obs of obstaclesDataRef.current) {
+            if (!obs.smashed && isDestructible(obs.kind)) {
+              const distSq = (obs.x - s.rhinoX) ** 2 + obs.z ** 2;
+              if (distSq < 26) {
+                obs.smashed = true;
+                stomped++;
+                s.smashedCount++;
+                s.scoreFloat += Math.round(120 * s.combo * scoreMult);
+                spawnDebris(obs.x, 0.7, obs.z, obs.kind, 8, 1.0);
+              }
+            }
+          }
+          if (stomped > 0) {
+            obstaclesDataRef.current = obstaclesDataRef.current.filter((o) => !o.smashed);
+            setObstaclesState([...obstaclesDataRef.current]);
+            onMissionEvent?.('smash', stomped);
+            haptics.smash(true);
+            emitWorldPopup(s.rhinoX, 2.2, 0, '¡PISOTÓN T-REX!', 'gold', `x${stomped}`);
+          }
+        }
       }
       s.rhinoVy = 0;
       s.grounded = true;
@@ -1389,10 +1459,61 @@ function Scene({
     }
     s.squashY = approach(s.squashY, 1, 15, dt);
 
-    // Distance, score & dynamic day/sunset/twilight lighting progression
+    // Distance, score, missions & Multiplayer Finish Line check
     if (activeRun) {
+      if (raceStartMsRef.current === 0) raceStartMsRef.current = performance.now();
       s.distance += s.speed * dt * 0.48;
-      s.scoreFloat += s.speed * dt * 0.65;
+      s.scoreFloat += s.speed * dt * 0.65 * scoreMult;
+      const distStep = Math.floor(s.distance / 50);
+      if (distStep > lastMissionDistStepRef.current) {
+        onMissionEvent?.('distance', (distStep - lastMissionDistStepRef.current) * 50);
+        lastMissionDistStepRef.current = distStep;
+      }
+
+      // Multiplayer Race 3D Finish Line spawn & crossing!
+      if (raceGoalMeters > 0) {
+        if (!finishSpawnedRef.current && s.distance >= raceGoalMeters - 55) {
+          finishSpawnedRef.current = true;
+          const finishZ = -((raceGoalMeters - s.distance) / 0.48);
+          obstaclesDataRef.current.push(makeObs('finishLine', 0, finishZ));
+          setObstaclesState([...obstaclesDataRef.current]);
+          pushToast('🏁 ¡META A LA VISTA!', 'gold');
+        }
+        if (s.distance >= raceGoalMeters && !s.ended) {
+          s.ended = true;
+          s.finishedRace = true;
+          const finishTimeSec = Number(
+            ((performance.now() - raceStartMsRef.current) / 1000).toFixed(1),
+          );
+          const finalScore = Math.floor(s.scoreFloat) + 500;
+          s.scoreFloat = finalScore;
+          if (finalScore > bestScoreRef.current) bestScoreRef.current = finalScore;
+          spawnDust(s.rhinoX, 0.5, 0, 26, '#fde047', 2.0, 1.4);
+          gameAudio.playPowerupChime();
+          haptics.stampede();
+          onLiveTelemetry?.(
+            {
+              x: s.rhinoX,
+              y: s.rhinoY,
+              distance: raceGoalMeters,
+              score: finalScore,
+              hearts: s.hearts,
+              stampede: s.stampedeActive,
+              ended: true,
+              finished: true,
+              finishTimeSec,
+            },
+            true,
+          );
+          pushHud('');
+          setGameState((prev) => ({
+            ...prev,
+            score: finalScore,
+            status: 'GAME_OVER',
+          }));
+          return;
+        }
+      }
     }
     applyLighting(s.distance);
 
@@ -1463,6 +1584,19 @@ function Scene({
 
       obs.z += s.speed * dt;
 
+      // Moving Safari Jeeps & Rolling Boulders patrol sideways across the corridor!
+      if (activeRun && (obs.kind === 'jeep' || obs.kind === 'rollingBoulder') && obs.moveDir) {
+        const lim = getConfig('corridorHalfWidth') - 1.1;
+        obs.x += obs.moveDir * (obs.moveSpeed ?? 3.4) * dt;
+        if (obs.x > lim) {
+          obs.x = lim;
+          obs.moveDir = -1;
+        } else if (obs.x < -lim) {
+          obs.x = -lim;
+          obs.moveDir = 1;
+        }
+      }
+
       // Comedic safari explorer panic dodge slightly away as rhino nears
       if (activeRun && obs.kind === 'explorer' && obs.z > -15 && obs.z < 1) {
         const fleeDir = obs.x >= s.rhinoX ? 1 : -1;
@@ -1512,12 +1646,14 @@ function Scene({
             s.smashedCount++;
             s.combo = Math.min(getConfig('maxCombo'), s.combo + 1);
             s.comboTimer = getConfig('comboWindow');
-            const pts = 180 * s.combo;
+            const pts = Math.round(180 * s.combo * scoreMult);
             s.scoreFloat += pts;
             s.runFruits += 2;
             onEarnFruits(2);
+            onMissionEvent?.('explorers', 1);
+            onMissionEvent?.('fruits', 2);
             if (!s.stampedeActive) {
-              s.fury = Math.min(100, s.fury + 15);
+              s.fury = Math.min(100, s.fury + Math.round(15 * furyMult));
             }
             s.shakeTime = Math.max(s.shakeTime, 0.16);
             s.shakeAmp = Math.max(s.shakeAmp, 0.24);
@@ -1536,17 +1672,19 @@ function Scene({
           if (hitX && hitZ && hitY) {
             obs.smashed = true;
             listChanged = true;
-            const bonus = 150 * s.combo;
+            const bonus = Math.round(150 * s.combo * scoreMult);
             s.scoreFloat += bonus;
             s.runFruits += 1;
             onEarnFruits(1);
-            s.fury = Math.min(100, s.fury + fruitFuryGain);
+            onMissionEvent?.('fruits', 1);
+            const furyAdd = Math.round(fruitFuryGain * furyMult);
+            s.fury = Math.min(100, s.fury + furyAdd);
             s.comboTimer = getConfig('comboWindow');
             spawnDust(obs.x, 1.2, obs.z, 12, '#f0abfc', 1.3, 1.1);
             spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
             gameAudio.playCoinPickup();
             haptics.pickup();
-            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', `+${fruitFuryGain}% FURIA`);
+            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', `+${furyAdd}% FURIA`);
           }
         } else if (obs.kind === 'heartPickup') {
           const hitX = dx < obs.halfW * 1.38 * assistBonus + 0.92;
@@ -1623,15 +1761,18 @@ function Scene({
                     : obs.kind === 'fence'
                       ? 90
                       : 70;
-            const pts = basePts * s.combo;
+            const pts = Math.round(basePts * s.combo * scoreMult);
             s.scoreFloat += pts;
+            onMissionEvent?.('smash', 1);
             if (!s.stampedeActive) {
               const furyAdd =
-                obs.kind === 'campGate'
-                  ? 20
-                  : obs.kind === 'tent' || obs.kind === 'sandstone'
-                    ? 16
-                    : 11;
+                Math.round(
+                  (obs.kind === 'campGate'
+                    ? 20
+                    : obs.kind === 'tent' || obs.kind === 'sandstone'
+                      ? 16
+                      : 11) * furyMult,
+                );
               s.fury = Math.min(100, s.fury + furyAdd);
             }
 
@@ -1677,9 +1818,10 @@ function Scene({
             // Clearing the exit Camp Gate triggers a thrilling post-gauntlet Speed Boost + 5 bonus fruits!
             if (obs.gauntletEnd) {
               s.surgeTimer = getConfig('gauntletBoostDuration');
-              s.scoreFloat += 500;
+              s.scoreFloat += Math.round(500 * scoreMult);
               s.runFruits += 5;
               onEarnFruits(5);
+              onMissionEvent?.('fruits', 5);
               pushToast('¡CAMPAMENTO ARRASADO! +5 FRUTAS', 'gold');
               emitWorldPopup(obs.x, 2.9, obs.z, '¡TURBO! +5 🍊', 'surge', '+500');
               gameAudio.playPowerupChime();
@@ -1707,17 +1849,29 @@ function Scene({
               s.smashedCount++;
               s.combo = Math.min(getConfig('maxCombo'), s.combo + 1);
               s.comboTimer = getConfig('comboWindow');
-              const pts =
-                (obs.kind === 'boulderGiant'
-                  ? 400
-                  : obs.kind === 'barricade'
-                    ? 300
-                    : obs.kind === 'boulder'
-                      ? 260
-                      : 180) * s.combo;
+              const pts = Math.round(
+                (obs.kind === 'jeep'
+                  ? 1000
+                  : obs.kind === 'boulderGiant'
+                    ? 400
+                    : obs.kind === 'barricade'
+                      ? 300
+                      : obs.kind === 'boulder' || obs.kind === 'rollingBoulder'
+                        ? 260
+                        : 180) *
+                  s.combo *
+                  scoreMult,
+              );
               s.scoreFloat += pts;
-              s.shakeTime = Math.max(s.shakeTime, obs.kind === 'boulderGiant' ? 0.34 : 0.24);
-              s.shakeAmp = Math.max(s.shakeAmp, obs.kind === 'boulderGiant' ? 0.56 : 0.38);
+              if (obs.kind === 'jeep') {
+                s.runFruits += 10;
+                onEarnFruits(10);
+                onMissionEvent?.('jeeps', 1);
+                onMissionEvent?.('fruits', 10);
+                pushToast('🚙 ¡JEEP DESTROZADO! +10 🍊', 'gold');
+              }
+              s.shakeTime = Math.max(s.shakeTime, obs.kind === 'boulderGiant' || obs.kind === 'jeep' ? 0.36 : 0.24);
+              s.shakeAmp = Math.max(s.shakeAmp, obs.kind === 'boulderGiant' || obs.kind === 'jeep' ? 0.58 : 0.38);
               // 40ms hit-stop on giant boulder & barricade shatters
               if (isLargeStructure(obs.kind)) {
                 s.hitStop = 0.04;
@@ -1752,6 +1906,19 @@ function Scene({
               );
             } else if (!obs.hitPlayer && s.invulnTimer <= 0) {
               obs.hitPlayer = true;
+              // Stegosaurus Shield Perk: absorbs the very first hit!
+              if (s.shieldActive) {
+                s.shieldActive = false;
+                s.invulnTimer = 2.0;
+                s.shakeTime = 0.28;
+                s.shakeAmp = 0.38;
+                spawnDust(s.rhinoX, 0.8, 0, 18, '#38bdf8', 1.6, 1.3);
+                gameAudio.playShieldBlock();
+                haptics.smash(true);
+                pushToast('🛡️ ¡ESCUDO ABSORBIÓ EL GOLPE!', 'info');
+                emitWorldPopup(s.rhinoX, 2.2, 0, '🛡️ ¡ESCUDO!', 'surge', 'SIN DAÑO');
+                continue;
+              }
               s.hearts = Math.max(0, s.hearts - 1);
               s.invulnTimer = getConfig('invulnDuration');
               s.combo = 1;
@@ -2665,9 +2832,11 @@ export function Game({
   activeSkin,
   activeWorld,
   trackSeed,
+  raceGoalMeters = 0,
   rivalsRef,
   rivalRoster,
   onLiveTelemetry,
+  onMissionEvent,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -2691,6 +2860,7 @@ export function Game({
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
   trackSeed: number;
+  raceGoalMeters?: number;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
@@ -2701,7 +2871,10 @@ export function Game({
     hearts: number;
     stampede: boolean;
     ended: boolean;
+    finished?: boolean;
+    finishTimeSec?: number;
   }, force?: boolean) => void;
+  onMissionEvent?: (metric: MissionMetric, delta: number) => void;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -2798,9 +2971,11 @@ export function Game({
                 activeSkin={activeSkin}
                 activeWorld={activeWorld}
                 trackSeed={trackSeed}
+                raceGoalMeters={raceGoalMeters}
                 rivalsRef={rivalsRef}
                 rivalRoster={rivalRoster}
                 onLiveTelemetry={onLiveTelemetry}
+                onMissionEvent={onMissionEvent}
                 stampedeDuration={stampedeDuration}
                 magnetDuration={magnetDuration}
                 fruitFuryGain={fruitFuryGain}

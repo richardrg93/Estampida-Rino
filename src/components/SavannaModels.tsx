@@ -1194,6 +1194,7 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
   const expRightArm = useRef<THREE.Mesh>(null);
   const expLeftLeg = useRef<THREE.Mesh>(null);
   const expRightLeg = useRef<THREE.Mesh>(null);
+  const rollingRef = useRef<THREE.Mesh>(null);
 
   useFrame(({clock}) => {
     const t = clock.getElapsedTime();
@@ -1214,6 +1215,10 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
       if (expRightArm.current) expRightArm.current.rotation.z = -2.4 - wave * 0.45;
       if (expLeftLeg.current) expLeftLeg.current.rotation.x = wave * 0.65;
       if (expRightLeg.current) expRightLeg.current.rotation.x = -wave * 0.65;
+    }
+    if (kind === 'rollingBoulder' && rollingRef.current) {
+      rollingRef.current.rotation.z = -t * 5.5;
+      rollingRef.current.rotation.x = t * 2.4;
     }
   });
 
@@ -1636,6 +1641,119 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
             toneMapped={false}
           />
         </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'jeep') {
+    // Moving Safari Jeep hazard (smashable in Stampede Mode for +1,000 pts + 10 fruits!)
+    return (
+      <group scale={[scale, scale, scale]}>
+        <HazardWarningStrip
+          width={3.1}
+          zOffset={1.6}
+          tone="crimson"
+          highSpeedRef={highSpeedRef}
+          nightFactorRef={nightFactorRef}
+        />
+        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.65, 1.92, 18]} />
+          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.85} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0.72, 0]} castShadow>
+          <boxGeometry args={[2.15, 0.78, 3.0]} />
+          <meshStandardMaterial color="#dc2626" roughness={0.5} flatShading />
+        </mesh>
+        <mesh position={[0, 1.48, -0.18]} castShadow>
+          <boxGeometry args={[1.86, 0.16, 1.72]} />
+          <meshStandardMaterial color="#f8fafc" roughness={0.6} flatShading />
+        </mesh>
+        {[-0.86, 0.86].map((px) => (
+          <React.Fragment key={px}>
+            <mesh position={[px, 1.22, 0.56]}>
+              <boxGeometry args={[0.12, 0.62, 0.12]} />
+              <meshStandardMaterial color="#1e293b" />
+            </mesh>
+            <mesh position={[px, 1.22, -0.92]}>
+              <boxGeometry args={[0.12, 0.62, 0.12]} />
+              <meshStandardMaterial color="#1e293b" />
+            </mesh>
+          </React.Fragment>
+        ))}
+        <mesh position={[0, 1.22, 0.62]} rotation={[0.18, 0, 0]}>
+          <boxGeometry args={[1.7, 0.52, 0.08]} />
+          <meshStandardMaterial color="#7dd3fc" roughness={0.2} metalness={0.4} />
+        </mesh>
+        <mesh position={[-0.68, 0.76, 1.52]}>
+          <boxGeometry args={[0.36, 0.24, 0.08]} />
+          <meshBasicMaterial color="#fef08a" toneMapped={false} />
+        </mesh>
+        <mesh position={[0.68, 0.76, 1.52]}>
+          <boxGeometry args={[0.36, 0.24, 0.08]} />
+          <meshBasicMaterial color="#fef08a" toneMapped={false} />
+        </mesh>
+        {[-1.1, 1.1].map((wx) =>
+          [-0.95, 0.95].map((wz) => (
+            <mesh key={`${wx}_${wz}`} position={[wx, 0.42, wz]} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.42, 0.42, 0.34, 8]} />
+              <meshStandardMaterial color="#18181b" roughness={0.9} flatShading />
+            </mesh>
+          )),
+        )}
+      </group>
+    );
+  }
+
+  if (kind === 'rollingBoulder') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.05, 1.28, 16]} />
+          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.9} toneMapped={false} />
+        </mesh>
+        <mesh ref={rollingRef} position={[0, 1.05, 0]} castShadow>
+          <dodecahedronGeometry args={[1.05, 0]} />
+          <meshStandardMaterial
+            color={world.boulderMain}
+            emissive="#ff2e4c"
+            emissiveIntensity={0.55}
+            roughness={0.65}
+            flatShading
+          />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'finishLine') {
+    return (
+      <group>
+        {Array.from({length: 10}).map((_, i) => (
+          <React.Fragment key={i}>
+            <mesh position={[-5.2 + i * 1.15, 0.04, -0.5]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[1.15, 1.0]} />
+              <meshBasicMaterial color={i % 2 === 0 ? '#ffffff' : '#0f172a'} />
+            </mesh>
+            <mesh position={[-5.2 + i * 1.15, 0.04, 0.5]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[1.15, 1.0]} />
+              <meshBasicMaterial color={i % 2 === 1 ? '#ffffff' : '#0f172a'} />
+            </mesh>
+          </React.Fragment>
+        ))}
+        <mesh position={[-5.6, 2.8, 0]}>
+          <boxGeometry args={[0.7, 5.6, 0.7]} />
+          <meshStandardMaterial color="#f59e0b" emissive="#fbbf24" emissiveIntensity={0.6} toneMapped={false} />
+        </mesh>
+        <mesh position={[5.6, 2.8, 0]}>
+          <boxGeometry args={[0.7, 5.6, 0.7]} />
+          <meshStandardMaterial color="#f59e0b" emissive="#fbbf24" emissiveIntensity={0.6} toneMapped={false} />
+        </mesh>
+        {Array.from({length: 10}).map((_, i) => (
+          <mesh key={`top-${i}`} position={[-5.05 + i * 1.12, 5.2, 0]}>
+            <boxGeometry args={[1.12, 0.95, 0.45]} />
+            <meshBasicMaterial color={i % 2 === 0 ? '#ffffff' : '#0f172a'} toneMapped={false} />
+          </mesh>
+        ))}
       </group>
     );
   }

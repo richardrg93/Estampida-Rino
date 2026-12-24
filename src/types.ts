@@ -49,7 +49,10 @@ export type ObstacleKind =
   | 'fruit'
   | 'heartPickup'
   | 'magnetPickup'
-  | 'explorer';
+  | 'explorer'
+  | 'jeep'
+  | 'rollingBoulder'
+  | 'finishLine';
 
 /** Time-of-day dynamic lighting phases. */
 export type DayPhase = 'day' | 'sunset' | 'twilight';
@@ -88,6 +91,8 @@ export interface RunnerObstacle {
   vz?: number;
   spinX?: number;
   spinZ?: number;
+  moveDir?: number;
+  moveSpeed?: number;
   [key: string]: any;
 }
 
@@ -113,4 +118,6 @@ export interface RunnerHudSnapshot {
   smashedCount: number;
   runFruits: number;
   revivedUsed: boolean;
+  shieldActive: boolean;
+  finishedRace: boolean;
 }

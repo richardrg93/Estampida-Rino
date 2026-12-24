@@ -143,13 +143,82 @@ export interface RivalTelemetry {
   hearts: number;
   stampede: boolean;
   ended: boolean;
+  finished?: boolean;
+  finishTimeSec?: number;
   updatedAt: number;
 }
 
 export interface RaceStartPayload {
   seed: number;
   worldId: WorldThemeId;
+  goalMeters: number;
   startedAt: number;
+}
+
+export interface PublicRoomListing {
+  code: string;
+  hostPlayerId: string;
+  hostNickname: string;
+  worldId: WorldThemeId;
+  goalMeters: number;
+  playerCount: number;
+  status: 'waiting' | 'racing';
+}
+
+export class PublicLobbyDirectory {
+  private channel: RealtimeChannel | null = null;
+  private myKey: string;
+
+  constructor() {
+    this.myKey = getPlayerId();
+  }
+
+  subscribe(onRoomsChange: (rooms: PublicRoomListing[]) => void): void {
+    const sb = getSupabase();
+    const ch = sb.channel('rhino-public-lobby', {
+      config: {presence: {key: this.myKey}},
+    });
+    this.channel = ch;
+
+    const emit = () => {
+      const state = ch.presenceState<PublicRoomListing>();
+      const list: PublicRoomListing[] = [];
+      for (const entries of Object.values(state)) {
+        if (entries && entries.length > 0 && entries[0]?.code) {
+          list.push(entries[0]);
+        }
+      }
+      list.sort((a, b) => Number(a.status === 'racing') - Number(b.status === 'racing'));
+      onRoomsChange(list);
+    };
+
+    ch.on('presence', {event: 'sync'}, emit)
+      .on('presence', {event: 'join'}, emit)
+      .on('presence', {event: 'leave'}, emit)
+      .subscribe();
+  }
+
+  async advertiseRoom(room: PublicRoomListing): Promise<void> {
+    if (!this.channel) return;
+    await this.channel.track(room);
+  }
+
+  async stopAdvertising(): Promise<void> {
+    if (!this.channel) return;
+    try {
+      await this.channel.untrack();
+    } catch {
+      // Ignore untrack error
+    }
+  }
+
+  disconnect(): void {
+    if (this.channel) {
+      const sb = getSupabase();
+      void sb.removeChannel(this.channel);
+      this.channel = null;
+    }
+  }
 }
 
 export interface LiveRaceCallbacks {
@@ -244,12 +313,16 @@ export class LiveRaceRoom {
     });
   }
 
-  async broadcastRaceStart(seed: number, worldId: WorldThemeId): Promise<void> {
+  async broadcastRaceStart(
+    seed: number,
+    worldId: WorldThemeId,
+    goalMeters = 800,
+  ): Promise<void> {
     if (!this.channel) return;
     await this.channel.send({
       type: 'broadcast',
       event: 'race_start',
-      payload: {seed, worldId, startedAt: Date.now()},
+      payload: {seed, worldId, goalMeters, startedAt: Date.now()},
     });
   }
 
