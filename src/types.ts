@@ -48,7 +48,8 @@ export type ObstacleKind =
   | 'ramp'
   | 'fruit'
   | 'heartPickup'
-  | 'magnetPickup';
+  | 'magnetPickup'
+  | 'explorer';
 
 /** Time-of-day dynamic lighting phases. */
 export type DayPhase = 'day' | 'sunset' | 'twilight';
@@ -81,6 +82,12 @@ export interface RunnerObstacle {
   campfireSide?: number;
   gauntletStart?: boolean;
   gauntletEnd?: boolean;
+  launched?: boolean;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  spinX?: number;
+  spinZ?: number;
   [key: string]: any;
 }
 

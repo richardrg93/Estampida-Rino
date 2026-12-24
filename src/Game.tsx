@@ -35,7 +35,7 @@ import type {
 } from './types';
 import {gameAudio, type GameState, usePageVisibility} from './utils/helper';
 import {haptics} from './utils/haptics';
-import type {RhinoSkinDef} from './utils/shop';
+import type {RhinoSkinDef, WorldThemeDef} from './utils/shop';
 
 declare interface PlaygroundWindow extends Window {
   __PLAYGROUND_RENDER_ON_CAPTURE__?: boolean;
@@ -201,6 +201,7 @@ interface SceneProps {
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
   activeSkin: RhinoSkinDef;
+  activeWorld: WorldThemeDef;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -294,6 +295,8 @@ function getObstacleBounds(kind: ObstacleKind, scale = 1) {
     case 'heartPickup':
     case 'magnetPickup':
       return {halfW: 0.95, halfH: 1.08, halfD: 0.95};
+    case 'explorer':
+      return {halfW: 0.78, halfH: 1.15, halfD: 0.78};
   }
 }
 
@@ -350,6 +353,8 @@ function getDebrisColors(kind: ObstacleKind): string[] {
       return ['#ef4444', '#fda4af', '#fff1f2'];
     case 'magnetPickup':
       return ['#06b6d4', '#67e8f9', '#f8fafc'];
+    case 'explorer':
+      return ['#f3e1b8', '#ef4444', '#fde047'];
     default:
       return ['#d18a3f', '#f0b662'];
   }
@@ -428,6 +433,7 @@ function Scene({
   assistOnRef,
   bestScoreRef,
   activeSkin,
+  activeWorld,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -439,14 +445,14 @@ function Scene({
   onToggleSfxMute,
 }: SceneProps) {
   const {camera, size, scene} = useThree();
-  const dirtTex = useMemo(() => createDirtTexture(), []);
-  const grassTex = useMemo(() => createSavannaGrassTexture(), []);
+  const dirtTex = useMemo(() => createDirtTexture(activeWorld), [activeWorld]);
+  const grassTex = useMemo(() => createSavannaGrassTexture(activeWorld), [activeWorld]);
   const skyMaterial = useMemo(() => createDynamicSkyMaterial(), []);
   const sceneryData = useMemo(() => buildSceneryChunks(), []);
 
   const mountains = useMemo(() => {
     const rng = createSeededRng(9917);
-    const items: Array<{x: number; z: number; r: number; h: number; color: string}> = [];
+    const items: Array<{x: number; z: number; r: number; h: number; alt: boolean}> = [];
     for (let i = 0; i < 18; i++) {
       const angle = Math.PI * 0.92 + (i / 17) * Math.PI * 1.16;
       const dist = 128 + rng() * 24;
@@ -455,7 +461,7 @@ function Scene({
         z: Math.sin(angle) * dist,
         r: 16 + rng() * 18,
         h: 20 + rng() * 28,
-        color: rng() > 0.5 ? '#cc8a5e' : '#b8764c',
+        alt: rng() > 0.5,
       });
     }
     return items;
@@ -838,6 +844,8 @@ function Scene({
       added.push(makeObs('fence', -3.2, zStart - 13));
       added.push(makeObs('fence', 3.2, zStart - 13));
       added.push(makeObs('fruit', 0, zStart - 13));
+      added.push(makeObs('explorer', -2.6, zStart - 17));
+      added.push(makeObs('explorer', 2.6, zStart - 29));
 
       // Row 3: crates & cracked sandstone bonus smash corridor
       added.push(makeObs('sandstone', -3.6, zStart - 20));
@@ -936,6 +944,12 @@ function Scene({
           added.push(makeObs('mud', side * 3.6, zBase - 11));
         }
 
+        // Occasional Safari Explorer waving in the corridor (cartoon launch for +2 fruits!)
+        if (Math.random() < 0.34) {
+          const expLane = LANE_X[Math.floor(Math.random() * 3)];
+          added.push(makeObs('explorer', expLane, zBase - 14.5));
+        }
+
         // Occasional healing heart or fruit magnet power-up on a safe offset
         const pRoll = Math.random();
         const needsHeart = s.hearts < s.maxHearts;
@@ -958,6 +972,7 @@ function Scene({
   useEffect(() => {
     const seedList: RunnerObstacle[] = [
       makeObs('crate', -3.6, -24),
+      makeObs('explorer', 2.8, -26),
       makeObs('tent', 3.6, -34),
       makeObs('fruit', 0, -28),
       makeObs('sandstone', 0, -48),
@@ -970,8 +985,44 @@ function Scene({
     pushHud('');
   }, [makeObs, pushHud]);
 
-  // Smoothly apply dynamic day/sunset/twilight cycle every frame
+  // Smoothly apply dynamic day/sunset/twilight cycle (savanna) or dedicated World Theme palette
   const applyLighting = (distance: number) => {
+    if (!activeWorld.keepDayCycle) {
+      const isDarkWorld = activeWorld.id === 'neon' || activeWorld.id === 'volcano';
+      nightFactorRef.current = isDarkWorld ? 0.9 : 0.05;
+      simRef.current.dayPhase = isDarkWorld ? 'twilight' : 'day';
+
+      skyMaterial.uniforms.uTopColor.value.set(activeWorld.skyTop);
+      skyMaterial.uniforms.uMidColor.value.set(activeWorld.skyMid);
+      skyMaterial.uniforms.uHorizonColor.value.set(activeWorld.skyHorizon);
+
+      if (fogRef.current) fogRef.current.color.set(activeWorld.fog);
+      if (scene.background instanceof THREE.Color) scene.background.set(activeWorld.fog);
+      if (ambientRef.current) {
+        ambientRef.current.color.set(activeWorld.ambient);
+        ambientRef.current.intensity = isDarkWorld ? 1.35 : 1.65;
+      }
+      if (sunLightRef.current) {
+        sunLightRef.current.color.set(activeWorld.sun);
+        sunLightRef.current.intensity = isDarkWorld ? 2.8 : 3.4;
+        _sunFocus.set(0, 0, -6);
+        sunLightRef.current.position.set(12, 26, 12);
+        sunLightRef.current.target.position.copy(_sunFocus);
+        sunLightRef.current.target.updateMatrixWorld();
+      }
+      if (hemiRef.current) {
+        hemiRef.current.color.set(activeWorld.hemiSky);
+        hemiRef.current.groundColor.set(activeWorld.hemiGround);
+        hemiRef.current.intensity = 1.25;
+      }
+      if (discGroupRef.current) discGroupRef.current.position.y = 26;
+      if (discMatRef.current) discMatRef.current.color.set(activeWorld.disc);
+      if (haloMatRef.current) haloMatRef.current.color.set(activeWorld.halo);
+      if (starMatRef.current) starMatRef.current.opacity = activeWorld.starOpacity;
+      if (moteMatRef.current) moteMatRef.current.color.set(activeWorld.mote);
+      return;
+    }
+
     const cycle = computeLightingCycle(distance);
     nightFactorRef.current = cycle.nightFactor;
     simRef.current.dayPhase = cycle.phase;
@@ -1345,7 +1396,37 @@ function Scene({
 
     for (let i = obsList.length - 1; i >= 0; i--) {
       const obs = obsList[i];
+      if (obs.launched) {
+        // Hilarious cartoon tumbling flight after being rammed!
+        obs.x += (obs.vx ?? 0) * dt;
+        obs.y += (obs.vy ?? 0) * dt;
+        obs.z += (obs.vz ?? 0) * dt;
+        obs.vy = (obs.vy ?? 0) - 32 * dt;
+        if (obs.y < 0) {
+          obs.y = 0;
+          obs.vy = Math.abs(obs.vy) * 0.45;
+        }
+        const meshGroup = obstacleRefs.current.get(obs.id);
+        if (meshGroup) {
+          meshGroup.position.set(obs.x, obs.y, obs.z);
+          meshGroup.rotation.x += (obs.spinX ?? 9) * dt;
+          meshGroup.rotation.z += (obs.spinZ ?? 10) * dt;
+        }
+        if (obs.z < -70 || obs.z > 18 || Math.abs(obs.x) > 36) {
+          obs.smashed = true;
+          listChanged = true;
+        }
+        continue;
+      }
+
       obs.z += s.speed * dt;
+
+      // Comedic safari explorer panic dodge slightly away as rhino nears
+      if (activeRun && obs.kind === 'explorer' && obs.z > -15 && obs.z < 1) {
+        const fleeDir = obs.x >= s.rhinoX ? 1 : -1;
+        const limitX = getConfig('corridorHalfWidth') - 0.8;
+        obs.x = THREE.MathUtils.clamp(obs.x + fleeDir * 1.45 * dt, -limitX, limitX);
+      }
 
       // Active Fruit Magnet: pull golden fruits smoothly across lanes toward the rhino!
       if (
@@ -1372,7 +1453,40 @@ function Scene({
         const dx = Math.abs(s.rhinoX - obs.x);
         const dz = Math.abs(0 - obs.z);
 
-        if (obs.kind === 'fruit') {
+        if (obs.kind === 'explorer') {
+          // Generous comedic cartoon ram hitbox!
+          const hitX = dx < obs.halfW * 1.32 * assistBonus + 0.92;
+          const hitZ = dz < obs.halfD * 1.32 * assistBonus + 1.1;
+          const hitY = s.rhinoY < 2.6;
+          if (hitX && hitZ && hitY) {
+            obs.launched = true;
+            const sideDir = obs.x >= s.rhinoX ? 1 : -1;
+            obs.vx = sideDir * (9 + Math.random() * 7);
+            obs.vy = 16.5 + Math.random() * 4.5;
+            obs.vz = -(s.speed * 0.65 + 15);
+            obs.spinX = 10;
+            obs.spinZ = -sideDir * 12;
+
+            s.smashedCount++;
+            s.combo = Math.min(getConfig('maxCombo'), s.combo + 1);
+            s.comboTimer = getConfig('comboWindow');
+            const pts = 180 * s.combo;
+            s.scoreFloat += pts;
+            s.runFruits += 2;
+            onEarnFruits(2);
+            if (!s.stampedeActive) {
+              s.fury = Math.min(100, s.fury + 15);
+            }
+            s.shakeTime = Math.max(s.shakeTime, 0.16);
+            s.shakeAmp = Math.max(s.shakeAmp, 0.24);
+            spawnDust(obs.x, 0.8, obs.z, 12, '#fde047', 1.35, 1.1);
+            spawnDebris(obs.x, 1.4, obs.z, 'explorer', 10, 1.0);
+            gameAudio.playRetroJump();
+            gameAudio.playCoinPickup();
+            haptics.smash(false);
+            emitWorldPopup(obs.x, 2.2, obs.z, '¡VOLANDO! +2 🍊', 'gold', `+${pts}`);
+          }
+        } else if (obs.kind === 'fruit') {
           // Generous golden fruit pickup hitbox
           const hitX = dx < obs.halfW * 1.34 * assistBonus + 0.88;
           const hitZ = dz < obs.halfD * 1.34 * assistBonus + 1.05;
@@ -1982,7 +2096,11 @@ function Scene({
       {mountains.map((m, idx) => (
         <mesh key={idx} position={[m.x, m.h * 0.42, m.z]} rotation={[0, idx * 0.7, 0]}>
           <coneGeometry args={[m.r, m.h, 5]} />
-          <meshStandardMaterial color={m.color} roughness={0.95} flatShading />
+          <meshStandardMaterial
+            color={m.alt ? activeWorld.mountainA : activeWorld.mountainB}
+            roughness={0.95}
+            flatShading
+          />
         </mesh>
       ))}
 
@@ -2027,7 +2145,9 @@ function Scene({
               position={[tr.x, 0, tr.z]}
               scale={tr.scale}
               rotY={tr.rotY}
-              tint={tr.tint}
+              tint={tIdx % 2 === 0 ? activeWorld.leafColor : activeWorld.leafAltColor}
+              barkColor={activeWorld.barkColor}
+              altLeafColor={activeWorld.leafAltColor}
             />
           ))}
           {chunk.cliffs.map((cl, cIdx) => (
@@ -2036,6 +2156,10 @@ function Scene({
               position={[cl.x, 0, cl.z]}
               scale={[cl.sx, cl.sy, cl.sz]}
               rotY={cl.rotY}
+              mainColor={activeWorld.cliffMain}
+              topColor={activeWorld.cliffTop}
+              darkColor={activeWorld.cliffDark}
+              emissiveColor={activeWorld.cliffEmissive}
             />
           ))}
           {chunk.tufts.map((gf, gIdx) => (
@@ -2352,6 +2476,7 @@ export function Game({
   bestScoreRef,
   graphicsQuality,
   activeSkin,
+  activeWorld,
   stampedeDuration,
   magnetDuration,
   fruitFuryGain,
@@ -2372,6 +2497,7 @@ export function Game({
   bestScoreRef: MutableRefObject<number>;
   graphicsQuality: 'high' | 'low';
   activeSkin: RhinoSkinDef;
+  activeWorld: WorldThemeDef;
   stampedeDuration: number;
   magnetDuration: number;
   fruitFuryGain: number;
@@ -2469,6 +2595,7 @@ export function Game({
                   assistOnRef={assistOnRef}
                   bestScoreRef={bestScoreRef}
                   activeSkin={activeSkin}
+                  activeWorld={activeWorld}
                   stampedeDuration={stampedeDuration}
                   magnetDuration={magnetDuration}
                   fruitFuryGain={fruitFuryGain}

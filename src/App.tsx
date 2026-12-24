@@ -37,14 +37,17 @@ import {
   getEffectiveMagnetDuration,
   getEffectiveStampedeDuration,
   getSkinById,
+  getWorldById,
   loadProgress,
   REVIVE_COST,
   RHINO_SKINS,
   saveProgress,
   UPGRADE_DEFS,
+  WORLD_THEMES,
   type PlayerProgress,
   type RhinoSkinId,
   type UpgradeKey,
+  type WorldThemeId,
 } from './utils/shop';
 import {
   checkForAppUpdate,
@@ -147,7 +150,7 @@ export default function App() {
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [isShopOpen, setIsShopOpen] = useState(false);
-  const [shopTab, setShopTab] = useState<'skins' | 'upgrades'>('skins');
+  const [shopTab, setShopTab] = useState<'skins' | 'worlds' | 'upgrades'>('skins');
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [reviveTrigger, setReviveTrigger] = useState(0);
   const [sfxMuted, setSfxMuted] = useState(false);
@@ -400,6 +403,34 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectOrBuyWorld = useCallback((worldId: WorldThemeId) => {
+    const def = getWorldById(worldId);
+    setProgress((prev) => {
+      const owned = prev.ownedWorlds.includes(worldId);
+      if (owned) {
+        gameAudio.playConfirmSelect();
+        haptics.tap();
+        const next: PlayerProgress = {...prev, equippedWorld: worldId};
+        saveProgress(next);
+        return next;
+      }
+      if (prev.fruits < def.price) {
+        gameAudio.playCrispClick();
+        return prev;
+      }
+      gameAudio.playPowerupChime();
+      haptics.pickup();
+      const next: PlayerProgress = {
+        ...prev,
+        fruits: prev.fruits - def.price,
+        ownedWorlds: [...prev.ownedWorlds, worldId],
+        equippedWorld: worldId,
+      };
+      saveProgress(next);
+      return next;
+    });
+  }, []);
+
   const handleRevive = useCallback(() => {
     if (hud.revivedUsed || progress.fruits < REVIVE_COST) return;
     setProgress((prev) => {
@@ -535,12 +566,16 @@ export default function App() {
     gameState.status === 'PLAYING' && !isGameMenuOpen && !isHowToPlayOpen && !isShopOpen;
   const furyFull = hud.fury >= 100 && !hud.stampedeActive;
   const activeSkin = getSkinById(progress.equippedSkin);
+  const activeWorld = getWorldById(progress.equippedWorld);
   const stampedeDuration = getEffectiveStampedeDuration(progress);
   const magnetDuration = getEffectiveMagnetDuration(progress);
   const fruitFuryGain = getEffectiveFruitFuryGain(progress);
   const canAffordAnything =
     RHINO_SKINS.some(
       (s) => !progress.ownedSkins.includes(s.id) && progress.fruits >= s.price,
+    ) ||
+    WORLD_THEMES.some(
+      (w) => !progress.ownedWorlds.includes(w.id) && progress.fruits >= w.price,
     ) ||
     UPGRADE_DEFS.some(
       (u) =>
@@ -687,6 +722,7 @@ export default function App() {
           bestScoreRef={bestScoreRef}
           graphicsQuality={graphicsQuality}
           activeSkin={activeSkin}
+          activeWorld={activeWorld}
           stampedeDuration={stampedeDuration}
           magnetDuration={magnetDuration}
           fruitFuryGain={fruitFuryGain}
@@ -847,12 +883,15 @@ export default function App() {
                 style={{fontFamily: THEME.fontDisplay}}>
                 {getConfig('title')}
               </h1>
-              <div className="flex items-center gap-2 text-xs font-extrabold">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-extrabold">
                 <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-yellow-400/60 text-yellow-200 tabular-nums">
-                  🍊 {progress.fruits} frutas
+                  🍊 {progress.fruits}
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
                   {activeSkin.name}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
+                  {activeWorld.emoji} {activeWorld.name}
                 </span>
               </div>
             </div>
@@ -1112,9 +1151,10 @@ export default function App() {
             </h2>
             <div className="w-full space-y-2 text-xs sm:text-sm text-amber-50">
               <div className="rounded-xl bg-amber-900/50 border border-amber-500/50 p-2.5">
-                <strong className="text-amber-300">ROMPER (Colores cálidos):</strong>{' '}
-                Cajas de madera, cercas, carpas y rocas amarillas agrietadas
-                suben tu Combo (x2–x5) y llenan la barra de Furia.
+                <strong className="text-amber-300">ROMPER Y EMBESTIR:</strong>{' '}
+                Cajas, cercas, carpas, bloques amarillos y{' '}
+                <strong className="text-yellow-200">exploradores de safari</strong>{' '}
+                (¡salen volando y sueltan +2 frutas!) suben tu Combo y Furia.
               </div>
               <div className="rounded-xl bg-zinc-900/80 border border-red-400/50 p-2.5">
                 <strong className="text-red-300">ESQUIVAR O SALTAR (Oscuros):</strong>{' '}
@@ -1165,20 +1205,33 @@ export default function App() {
               </div>
             </div>
 
-            {/* Shop Tabs */}
-            <div className="w-full grid grid-cols-2 gap-2">
+            {/* Shop Tabs (Skins / Mundos / Mejoras) */}
+            <div className="w-full grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setShopTab('skins');
                 }}
-                className={`py-2 rounded-xl text-xs sm:text-sm font-black border cursor-pointer ${
+                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
                   shopTab === 'skins'
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
                 }`}>
-                Skins 3D ({progress.ownedSkins.length}/{RHINO_SKINS.length})
+                Skins ({progress.ownedSkins.length}/{RHINO_SKINS.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setShopTab('worlds');
+                }}
+                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
+                  shopTab === 'worlds'
+                    ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                    : 'bg-[#432211] text-amber-200 border-amber-600/50'
+                }`}>
+                Mundos ({progress.ownedWorlds.length}/{WORLD_THEMES.length})
               </button>
               <button
                 type="button"
@@ -1186,7 +1239,7 @@ export default function App() {
                   gameAudio.playCrispClick();
                   setShopTab('upgrades');
                 }}
-                className={`py-2 rounded-xl text-xs sm:text-sm font-black border cursor-pointer ${
+                className={`py-2 rounded-xl text-xs font-black border cursor-pointer ${
                   shopTab === 'upgrades'
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
@@ -1249,6 +1302,64 @@ export default function App() {
                                 : 'bg-zinc-800/80 text-zinc-400'
                           }`}>
                           {owned ? 'Equipar' : `Comprar (🍊 ${skin.price})`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : shopTab === 'worlds' ? (
+              <div className="w-full grid grid-cols-2 gap-2">
+                {WORLD_THEMES.map((world) => {
+                  const owned = progress.ownedWorlds.includes(world.id);
+                  const equipped = progress.equippedWorld === world.id;
+                  const affordable = progress.fruits >= world.price;
+                  return (
+                    <button
+                      key={world.id}
+                      type="button"
+                      onClick={() => handleSelectOrBuyWorld(world.id)}
+                      className={`rounded-xl p-2.5 border text-left flex flex-col gap-1.5 transition-transform active:scale-[0.98] cursor-pointer ${
+                        equipped
+                          ? 'bg-[#4f2a15] border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.35)]'
+                          : 'bg-[#3c1e0f] border-amber-600/50 hover:border-amber-400'
+                      }`}>
+                      <div
+                        className="w-full h-11 rounded-lg border border-white/20 flex items-center justify-between px-2.5"
+                        style={{background: world.previewBg}}>
+                        <span className="text-base drop-shadow">{world.emoji}</span>
+                        {equipped ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/50 text-yellow-200 text-[10px] font-black flex items-center gap-0.5">
+                            <Check size={11} /> EN USO
+                          </span>
+                        ) : owned ? (
+                          <span className="px-1.5 py-0.5 rounded bg-black/45 text-emerald-200 text-[10px] font-black">
+                            {world.price === 0 ? 'GRATIS' : 'TUYO'}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-black/55 text-amber-100 text-[10px] font-black flex items-center gap-0.5">
+                            <Lock size={10} /> 🍊 {world.price}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-amber-100 leading-tight">
+                          {world.name}
+                        </div>
+                        <div className="text-[10px] text-amber-200/75 leading-snug">
+                          {world.subtitle}
+                        </div>
+                      </div>
+                      {!equipped && (
+                        <div
+                          className={`mt-auto w-full text-center py-1 rounded-lg text-[11px] font-black ${
+                            owned
+                              ? 'bg-amber-400 text-[#2e180c]'
+                              : affordable
+                                ? 'bg-emerald-400 text-slate-950'
+                                : 'bg-zinc-800/80 text-zinc-400'
+                          }`}>
+                          {owned ? 'Activar' : `Comprar (🍊 ${world.price})`}
                         </div>
                       )}
                     </button>

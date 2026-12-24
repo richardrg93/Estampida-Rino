@@ -3,7 +3,12 @@ import React, {useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {THEME} from '../constants';
 import type {ObstacleKind} from '../types';
-import {getSkinById, type RhinoSkinDef} from '../utils/shop';
+import {
+  getSkinById,
+  getWorldById,
+  type RhinoSkinDef,
+  type WorldThemeDef,
+} from '../utils/shop';
 
 /** Deterministic RNG for procedural texture baking and scenery placement. */
 export function createSeededRng(seed: number): () => number {
@@ -16,8 +21,10 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
-/** Bakes a warm sunlit ochre savanna dirt corridor texture with worn tracks & grit. */
-export function createDirtTexture(): THREE.CanvasTexture {
+/** Bakes a corridor ground texture tailored to the active World Theme. */
+export function createDirtTexture(
+  world: WorldThemeDef = getWorldById('savanna'),
+): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -25,52 +32,48 @@ export function createDirtTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const rng = createSeededRng(4201);
 
-  // Base warm ochre dirt gradient across width
   const grad = ctx.createLinearGradient(0, 0, size, 0);
-  grad.addColorStop(0.0, '#b36b32');
-  grad.addColorStop(0.12, '#cf8845');
-  grad.addColorStop(0.28, '#dd9b56');
-  grad.addColorStop(0.5, '#d18a47');
-  grad.addColorStop(0.72, '#dd9b56');
-  grad.addColorStop(0.88, '#cf8845');
-  grad.addColorStop(1.0, '#b36b32');
+  grad.addColorStop(0.0, world.roadEdge);
+  grad.addColorStop(0.14, world.roadMid);
+  grad.addColorStop(0.32, world.roadCenter);
+  grad.addColorStop(0.5, world.roadMid);
+  grad.addColorStop(0.68, world.roadCenter);
+  grad.addColorStop(0.86, world.roadMid);
+  grad.addColorStop(1.0, world.roadEdge);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle dashed sandy lanes for instant depth/speed readability
-  ctx.fillStyle = 'rgba(255, 224, 168, 0.22)';
+  // Dashed lane lines for crisp depth/speed readability
+  ctx.fillStyle = world.laneStripe;
   for (let i = 0; i < 6; i++) {
     const y = i * (size / 6) + 10;
     ctx.fillRect(size * 0.34 - 5, y, 10, 44);
     ctx.fillRect(size * 0.66 - 5, y, 10, 44);
   }
 
-  // Hoof-worn tracks & soft longitudinal striations
   for (let i = 0; i < 40; i++) {
     const x = rng() * size;
     const w = 3 + rng() * 12;
     ctx.fillStyle =
-      rng() > 0.5 ? 'rgba(255,215,150,0.08)' : 'rgba(130,72,28,0.1)';
+      rng() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
     ctx.fillRect(x, 0, w, size);
   }
 
-  // Scattered low-poly pebbles and dust speckles
-  for (let i = 0; i < 2600; i++) {
+  for (let i = 0; i < 2200; i++) {
     const x = rng() * size;
     const y = rng() * size;
     const r = 1 + rng() * 3.5;
     const pick = rng();
     ctx.fillStyle =
-      pick < 0.33
-        ? '#f0bd7c'
-        : pick < 0.66
-          ? '#a6602a'
-          : '#c77f3c';
+      pick < 0.38
+        ? world.pebbleA
+        : pick < 0.72
+          ? world.pebbleB
+          : world.roadMid;
     ctx.fillRect(x, y, r, r * (0.7 + rng() * 0.6));
   }
 
-  // Darker edge shoulders to frame corridor cleanly
-  ctx.fillStyle = 'rgba(122, 64, 24, 0.35)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
   ctx.fillRect(0, 0, 22, size);
   ctx.fillRect(size - 22, 0, 22, size);
 
@@ -82,8 +85,10 @@ export function createDirtTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Bakes a dry golden savanna grass verge texture. */
-export function createSavannaGrassTexture(): THREE.CanvasTexture {
+/** Bakes a side verge terrain texture tailored to the active World Theme. */
+export function createSavannaGrassTexture(
+  world: WorldThemeDef = getWorldById('savanna'),
+): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -91,7 +96,7 @@ export function createSavannaGrassTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const rng = createSeededRng(7331);
 
-  ctx.fillStyle = '#c4963c';
+  ctx.fillStyle = world.vergeBase;
   ctx.fillRect(0, 0, size, size);
 
   for (let i = 0; i < 1200; i++) {
@@ -100,7 +105,7 @@ export function createSavannaGrassTexture(): THREE.CanvasTexture {
     const s = 2 + rng() * 8;
     const p = rng();
     ctx.fillStyle =
-      p < 0.4 ? '#d9ab4e' : p < 0.78 ? '#9a9b3a' : '#ad7731';
+      p < 0.42 ? world.vergeAlt1 : p < 0.78 ? world.vergeAlt2 : world.vergeBase;
     ctx.fillRect(x, y, s, s);
   }
 
@@ -696,27 +701,31 @@ export function AcaciaTree({
   scale = 1,
   rotY = 0,
   tint = THEME.acaciaLeaf,
+  barkColor = THEME.acaciaBark,
+  altLeafColor = THEME.acaciaLeafAlt,
 }: {
   position: [number, number, number];
   scale?: number;
   rotY?: number;
   tint?: string;
+  barkColor?: string;
+  altLeafColor?: string;
 }) {
   return (
     <group position={position} rotation={[0, rotY, 0]} scale={[scale, scale, scale]}>
       {/* Gnarled trunk */}
       <mesh position={[0, 1.8, 0]} rotation={[0.05, 0, -0.04]} castShadow>
         <cylinderGeometry args={[0.24, 0.44, 3.6, 6]} />
-        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+        <meshStandardMaterial color={barkColor} roughness={0.95} flatShading />
       </mesh>
       {/* Spreading diagonal branches */}
       <mesh position={[-1.0, 3.4, 0.1]} rotation={[0.05, 0, 0.62]} castShadow>
         <cylinderGeometry args={[0.12, 0.2, 2.2, 5]} />
-        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+        <meshStandardMaterial color={barkColor} roughness={0.95} flatShading />
       </mesh>
       <mesh position={[1.1, 3.55, -0.15]} rotation={[-0.08, 0, -0.68]} castShadow>
         <cylinderGeometry args={[0.11, 0.19, 2.4, 5]} />
-        <meshStandardMaterial color={THEME.acaciaBark} roughness={0.95} flatShading />
+        <meshStandardMaterial color={barkColor} roughness={0.95} flatShading />
       </mesh>
       {/* Iconic flat-topped umbrella canopies */}
       <mesh position={[0, 4.45, 0]} scale={[3.4, 0.52, 2.7]} castShadow receiveShadow>
@@ -725,7 +734,7 @@ export function AcaciaTree({
       </mesh>
       <mesh position={[-1.85, 4.15, 0.35]} scale={[2.0, 0.44, 1.8]} castShadow>
         <dodecahedronGeometry args={[1, 0]} />
-        <meshStandardMaterial color={THEME.acaciaLeafAlt} roughness={0.85} flatShading />
+        <meshStandardMaterial color={altLeafColor} roughness={0.85} flatShading />
       </mesh>
       <mesh position={[2.05, 4.25, -0.35]} scale={[2.2, 0.46, 1.9]} castShadow>
         <dodecahedronGeometry args={[1, 0]} />
@@ -736,30 +745,50 @@ export function AcaciaTree({
 }
 
 /**
- * Low-poly red terracotta cliff / mesa formation flanking the corridor.
+ * Low-poly cliff / mesa / glacier / neon tower formation flanking the corridor.
  */
 export function RedCliff({
   position,
   scale = [1, 1, 1],
   rotY = 0,
+  mainColor = THEME.cliffRed,
+  topColor = THEME.cliffHighlight,
+  darkColor = THEME.cliffDark,
+  emissiveColor,
 }: {
   position: [number, number, number];
   scale?: [number, number, number];
   rotY?: number;
+  mainColor?: string;
+  topColor?: string;
+  darkColor?: string;
+  emissiveColor?: string;
 }) {
   return (
     <group position={position} rotation={[0, rotY, 0]} scale={scale}>
       <mesh position={[0, 3.2, 0]} castShadow receiveShadow>
         <boxGeometry args={[7.5, 6.4, 9.0]} />
-        <meshStandardMaterial color={THEME.cliffRed} roughness={0.92} flatShading />
+        <meshStandardMaterial
+          color={mainColor}
+          emissive={emissiveColor || '#000000'}
+          emissiveIntensity={emissiveColor ? 0.25 : 0}
+          roughness={0.9}
+          flatShading
+        />
       </mesh>
       <mesh position={[-0.4, 6.9, 0.3]} castShadow receiveShadow>
         <boxGeometry args={[5.8, 2.0, 6.8]} />
-        <meshStandardMaterial color={THEME.cliffHighlight} roughness={0.9} flatShading />
+        <meshStandardMaterial
+          color={topColor}
+          emissive={emissiveColor || '#000000'}
+          emissiveIntensity={emissiveColor ? 0.4 : 0}
+          roughness={0.85}
+          flatShading
+        />
       </mesh>
       <mesh position={[1.4, 1.6, 2.8]} castShadow>
         <boxGeometry args={[4.5, 3.2, 4.5]} />
-        <meshStandardMaterial color={THEME.cliffDark} roughness={0.94} flatShading />
+        <meshStandardMaterial color={darkColor} roughness={0.94} flatShading />
       </mesh>
     </group>
   );
@@ -788,19 +817,30 @@ export function ObstacleMesh({
 }) {
   const fruitRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const expLeftArm = useRef<THREE.Mesh>(null);
+  const expRightArm = useRef<THREE.Mesh>(null);
+  const expLeftLeg = useRef<THREE.Mesh>(null);
+  const expRightLeg = useRef<THREE.Mesh>(null);
 
   useFrame(({clock}) => {
+    const t = clock.getElapsedTime();
     if (
       (kind === 'fruit' || kind === 'heartPickup' || kind === 'magnetPickup') &&
       fruitRef.current
     ) {
-      const t = clock.getElapsedTime();
       fruitRef.current.rotation.y = t * 2.6;
       fruitRef.current.position.y = 1.25 + Math.sin(t * 4.2) * 0.2;
       if (ringRef.current) {
         const s = 1 + Math.sin(t * 5.0) * 0.16;
         ringRef.current.scale.set(s, s, s);
       }
+    }
+    if (kind === 'explorer') {
+      const wave = Math.sin(t * 11 + innerRotY * 3);
+      if (expLeftArm.current) expLeftArm.current.rotation.z = 2.4 + wave * 0.45;
+      if (expRightArm.current) expRightArm.current.rotation.z = -2.4 - wave * 0.45;
+      if (expLeftLeg.current) expLeftLeg.current.rotation.x = wave * 0.65;
+      if (expRightLeg.current) expRightLeg.current.rotation.x = -wave * 0.65;
     }
   });
 
@@ -1182,6 +1222,85 @@ export function ObstacleMesh({
             emissiveIntensity={1.15}
             toneMapped={false}
           />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (kind === 'explorer') {
+    // Comedic low-poly Safari Explorer (pith hat, khaki vest, camera, backpack, waving arms!)
+    return (
+      <group scale={[scale * 1.15, scale * 1.15, scale * 1.15]}>
+        {/* Legs + boots */}
+        <mesh ref={expLeftLeg} position={[-0.17, 0.36, 0]} castShadow>
+          <boxGeometry args={[0.2, 0.68, 0.22]} />
+          <meshStandardMaterial color="#8c6d46" roughness={0.85} flatShading />
+        </mesh>
+        <mesh ref={expRightLeg} position={[0.17, 0.36, 0]} castShadow>
+          <boxGeometry args={[0.2, 0.68, 0.22]} />
+          <meshStandardMaterial color="#8c6d46" roughness={0.85} flatShading />
+        </mesh>
+        {/* Khaki explorer torso / vest */}
+        <mesh position={[0, 1.02, 0]} castShadow>
+          <boxGeometry args={[0.62, 0.72, 0.36]} />
+          <meshStandardMaterial color="#d4b475" roughness={0.82} flatShading />
+        </mesh>
+        {/* Red bandana around neck */}
+        <mesh position={[0, 1.37, 0.04]}>
+          <boxGeometry args={[0.42, 0.12, 0.32]} />
+          <meshStandardMaterial color="#ef4444" roughness={0.7} flatShading />
+        </mesh>
+        {/* Camera hanging on chest */}
+        <mesh position={[0, 1.06, 0.22]}>
+          <boxGeometry args={[0.26, 0.18, 0.12]} />
+          <meshStandardMaterial color="#1f2937" roughness={0.4} />
+        </mesh>
+        <mesh position={[0, 1.06, 0.29]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.06, 0.06, 0.08, 8]} />
+          <meshStandardMaterial color="#94a3b8" metalness={0.7} roughness={0.25} />
+        </mesh>
+        {/* Explorer backpack */}
+        <mesh position={[0, 1.04, -0.26]} castShadow>
+          <boxGeometry args={[0.48, 0.54, 0.22]} />
+          <meshStandardMaterial color="#78512c" roughness={0.88} flatShading />
+        </mesh>
+        {/* Waving arms (raised in cartoon panic!) */}
+        <mesh ref={expLeftArm} position={[-0.4, 1.24, 0]} castShadow>
+          <boxGeometry args={[0.18, 0.58, 0.18]} />
+          <meshStandardMaterial color="#e0c389" roughness={0.82} flatShading />
+        </mesh>
+        <mesh ref={expRightArm} position={[0.4, 1.24, 0]} castShadow>
+          <boxGeometry args={[0.18, 0.58, 0.18]} />
+          <meshStandardMaterial color="#e0c389" roughness={0.82} flatShading />
+        </mesh>
+        {/* Head */}
+        <mesh position={[0, 1.64, 0]} castShadow>
+          <boxGeometry args={[0.46, 0.44, 0.44]} />
+          <meshStandardMaterial color="#f5cba7" roughness={0.75} flatShading />
+        </mesh>
+        {/* Safari sunglasses */}
+        <mesh position={[0, 1.66, 0.23]}>
+          <boxGeometry args={[0.38, 0.12, 0.05]} />
+          <meshStandardMaterial color="#111827" roughness={0.2} metalness={0.5} />
+        </mesh>
+        {/* Iconic wide-brimmed safari pith helmet */}
+        <mesh position={[0, 1.9, 0]} castShadow>
+          <cylinderGeometry args={[0.44, 0.48, 0.08, 8]} />
+          <meshStandardMaterial color="#f3e1b8" roughness={0.8} flatShading />
+        </mesh>
+        <mesh position={[0, 2.02, 0]} castShadow>
+          <cylinderGeometry args={[0.24, 0.34, 0.24, 8]} />
+          <meshStandardMaterial color="#ead39c" roughness={0.8} flatShading />
+        </mesh>
+        {/* Hat brown ribbon */}
+        <mesh position={[0, 1.95, 0]}>
+          <cylinderGeometry args={[0.345, 0.345, 0.06, 8]} />
+          <meshStandardMaterial color="#7c4a21" roughness={0.85} />
+        </mesh>
+        {/* Subtle glowing yellow cartoon ring under feet so player spots them easily */}
+        <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.55, 0.72, 16]} />
+          <meshBasicMaterial color="#fde047" transparent opacity={0.65} toneMapped={false} />
         </mesh>
       </group>
     );

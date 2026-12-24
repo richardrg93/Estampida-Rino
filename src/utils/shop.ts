@@ -177,10 +177,249 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
 
 export const REVIVE_COST = 15;
 
+export type WorldThemeId = 'savanna' | 'snow' | 'jungle' | 'volcano' | 'neon';
+
+export interface WorldThemeDef {
+  readonly id: WorldThemeId;
+  readonly name: string;
+  readonly subtitle: string;
+  readonly price: number;
+  readonly emoji: string;
+  readonly previewBg: string;
+  readonly keepDayCycle: boolean;
+  readonly roadEdge: string;
+  readonly roadMid: string;
+  readonly roadCenter: string;
+  readonly laneStripe: string;
+  readonly pebbleA: string;
+  readonly pebbleB: string;
+  readonly vergeBase: string;
+  readonly vergeAlt1: string;
+  readonly vergeAlt2: string;
+  readonly barkColor: string;
+  readonly leafColor: string;
+  readonly leafAltColor: string;
+  readonly cliffMain: string;
+  readonly cliffTop: string;
+  readonly cliffDark: string;
+  readonly cliffEmissive?: string;
+  readonly mountainA: string;
+  readonly mountainB: string;
+  readonly skyTop: string;
+  readonly skyMid: string;
+  readonly skyHorizon: string;
+  readonly fog: string;
+  readonly ambient: string;
+  readonly sun: string;
+  readonly hemiSky: string;
+  readonly hemiGround: string;
+  readonly disc: string;
+  readonly halo: string;
+  readonly mote: string;
+  readonly starOpacity: number;
+}
+
+export const WORLD_THEMES: readonly WorldThemeDef[] = [
+  {
+    id: 'savanna',
+    name: 'Sabana Africana',
+    subtitle: 'Clásico soleado con ciclo día y noche',
+    price: 0,
+    emoji: '🌅',
+    previewBg: 'linear-gradient(135deg, #5ca9e6 0%, #f59e0b 60%, #b95736 100%)',
+    keepDayCycle: true,
+    roadEdge: '#b36b32',
+    roadMid: '#cf8845',
+    roadCenter: '#dd9b56',
+    laneStripe: 'rgba(255, 224, 168, 0.24)',
+    pebbleA: '#f0bd7c',
+    pebbleB: '#a6602a',
+    vergeBase: '#c4963c',
+    vergeAlt1: '#d9ab4e',
+    vergeAlt2: '#9a9b3a',
+    barkColor: '#6c482f',
+    leafColor: '#688c34',
+    leafAltColor: '#829e3b',
+    cliffMain: '#b95736',
+    cliffTop: '#d47448',
+    cliffDark: '#8e3d25',
+    mountainA: '#cc8a5e',
+    mountainB: '#b8764c',
+    skyTop: '#4d9ee0',
+    skyMid: '#8ec3ea',
+    skyHorizon: '#f5cb86',
+    fog: '#f3c681',
+    ambient: '#ffebd0',
+    sun: '#fff3cf',
+    hemiSky: '#ffe4b5',
+    hemiGround: '#b66c3c',
+    disc: '#fff3ba',
+    halo: '#ffd27a',
+    mote: '#fff1be',
+    starOpacity: 0,
+  },
+  {
+    id: 'snow',
+    name: 'Nieve Ártica',
+    subtitle: 'Tundra helada y glaciares ¡GRATIS!',
+    price: 0,
+    emoji: '❄️',
+    previewBg: 'linear-gradient(135deg, #38bdf8 0%, #bae6fd 55%, #f8fafc 100%)',
+    keepDayCycle: false,
+    roadEdge: '#94c5e8',
+    roadMid: '#cfe7f8',
+    roadCenter: '#ebf6ff',
+    laneStripe: 'rgba(56, 189, 248, 0.34)',
+    pebbleA: '#ffffff',
+    pebbleB: '#7dd3fc',
+    vergeBase: '#dbeafe',
+    vergeAlt1: '#f0f9ff',
+    vergeAlt2: '#bfdbfe',
+    barkColor: '#5c4b42',
+    leafColor: '#e2f1ff',
+    leafAltColor: '#bae6fd',
+    cliffMain: '#7dd3fc',
+    cliffTop: '#e0f2fe',
+    cliffDark: '#0284c7',
+    mountainA: '#93c5fd',
+    mountainB: '#60a5fa',
+    skyTop: '#1d6fb8',
+    skyMid: '#7cc6f5',
+    skyHorizon: '#e0f2fe',
+    fog: '#cfe9fc',
+    ambient: '#e8f5ff',
+    sun: '#ffffff',
+    hemiSky: '#e0f2fe',
+    hemiGround: '#7dd3fc',
+    disc: '#ffffff',
+    halo: '#bae6fd',
+    mote: '#ffffff',
+    starOpacity: 0.15,
+  },
+  {
+    id: 'jungle',
+    name: 'Jungla Tropical',
+    subtitle: 'Selva esmeralda y luciérnagas',
+    price: 50,
+    emoji: '🌴',
+    previewBg: 'linear-gradient(135deg, #059669 0%, #22c55e 55%, #14532d 100%)',
+    keepDayCycle: false,
+    roadEdge: '#4d331d',
+    roadMid: '#6e492a',
+    roadCenter: '#825934',
+    laneStripe: 'rgba(134, 239, 172, 0.25)',
+    pebbleA: '#a37b4b',
+    pebbleB: '#3f6212',
+    vergeBase: '#166534',
+    vergeAlt1: '#22c55e',
+    vergeAlt2: '#14532d',
+    barkColor: '#4a2e1b',
+    leafColor: '#16a34a',
+    leafAltColor: '#4ade80',
+    cliffMain: '#3f5a36',
+    cliffTop: '#4d7c0f',
+    cliffDark: '#1e3a1e',
+    mountainA: '#2d6a4f',
+    mountainB: '#1b4332',
+    skyTop: '#0f766e',
+    skyMid: '#34d399',
+    skyHorizon: '#bbf7d0',
+    fog: '#74d6a8',
+    ambient: '#d1fae5',
+    sun: '#fef9c3',
+    hemiSky: '#a7f3d0',
+    hemiGround: '#166534',
+    disc: '#fef08a',
+    halo: '#86efac',
+    mote: '#bef264',
+    starOpacity: 0,
+  },
+  {
+    id: 'volcano',
+    name: 'Cañón Volcánico',
+    subtitle: 'Roca basáltica y ríos de lava',
+    price: 100,
+    emoji: '🌋',
+    previewBg: 'linear-gradient(135deg, #450a0a 0%, #dc2626 55%, #f97316 100%)',
+    keepDayCycle: false,
+    roadEdge: '#1c1917',
+    roadMid: '#292524',
+    roadCenter: '#3b3532',
+    laneStripe: 'rgba(251, 146, 60, 0.55)',
+    pebbleA: '#f97316',
+    pebbleB: '#1c1917',
+    vergeBase: '#271a18',
+    vergeAlt1: '#44261f',
+    vergeAlt2: '#ea580c',
+    barkColor: '#292524',
+    leafColor: '#c2410c',
+    leafAltColor: '#fb923c',
+    cliffMain: '#2e2422',
+    cliffTop: '#7c2d12',
+    cliffDark: '#1c1917',
+    cliffEmissive: '#9a3412',
+    mountainA: '#451a14',
+    mountainB: '#2b1210',
+    skyTop: '#2b0909',
+    skyMid: '#991b1b',
+    skyHorizon: '#f97316',
+    fog: '#a6341c',
+    ambient: '#fdba74',
+    sun: '#fb923c',
+    hemiSky: '#fb923c',
+    hemiGround: '#431407',
+    disc: '#fde047',
+    halo: '#f97316',
+    mote: '#ff8a3d',
+    starOpacity: 0.35,
+  },
+  {
+    id: 'neon',
+    name: 'Ciudad Neón',
+    subtitle: 'Autopista futurista ciber nocturna',
+    price: 150,
+    emoji: '🌆',
+    previewBg: 'linear-gradient(135deg, #1e1b4b 0%, #a21caf 55%, #06b6d4 100%)',
+    keepDayCycle: false,
+    roadEdge: '#1e1b4b',
+    roadMid: '#18182e',
+    roadCenter: '#232245',
+    laneStripe: 'rgba(34, 211, 238, 0.72)',
+    pebbleA: '#e879f9',
+    pebbleB: '#22d3ee',
+    vergeBase: '#111026',
+    vergeAlt1: '#1e1b4b',
+    vergeAlt2: '#3b0764',
+    barkColor: '#312e81',
+    leafColor: '#d946ef',
+    leafAltColor: '#22d3ee',
+    cliffMain: '#1e1b4b',
+    cliffTop: '#c026d3',
+    cliffDark: '#0f172a',
+    cliffEmissive: '#4c1d95',
+    mountainA: '#312e81',
+    mountainB: '#1e1b4b',
+    skyTop: '#09071a',
+    skyMid: '#2e1065',
+    skyHorizon: '#9d174d',
+    fog: '#2d1457',
+    ambient: '#c4b5fd',
+    sun: '#67e8f9',
+    hemiSky: '#e879f9',
+    hemiGround: '#1e1b4b',
+    disc: '#f0abfc',
+    halo: '#22d3ee',
+    mote: '#22d3ee',
+    starOpacity: 0.9,
+  },
+];
+
 export interface PlayerProgress {
   fruits: number;
   ownedSkins: RhinoSkinId[];
   equippedSkin: RhinoSkinId;
+  ownedWorlds: WorldThemeId[];
+  equippedWorld: WorldThemeId;
   upgrades: Record<UpgradeKey, number>;
 }
 
@@ -190,6 +429,8 @@ const DEFAULT_PROGRESS: PlayerProgress = {
   fruits: 0,
   ownedSkins: ['classic', 'spider'],
   equippedSkin: 'classic',
+  ownedWorlds: ['savanna', 'snow'],
+  equippedWorld: 'savanna',
   upgrades: {
     stampede: 0,
     magnet: 0,
@@ -200,7 +441,13 @@ const DEFAULT_PROGRESS: PlayerProgress = {
 export function loadProgress(): PlayerProgress {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {...DEFAULT_PROGRESS, ownedSkins: [...DEFAULT_PROGRESS.ownedSkins], upgrades: {...DEFAULT_PROGRESS.upgrades}};
+    if (!raw)
+      return {
+        ...DEFAULT_PROGRESS,
+        ownedSkins: [...DEFAULT_PROGRESS.ownedSkins],
+        ownedWorlds: [...DEFAULT_PROGRESS.ownedWorlds],
+        upgrades: {...DEFAULT_PROGRESS.upgrades},
+      };
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
     const ownedSet = new Set<RhinoSkinId>(['classic', 'spider']);
     if (Array.isArray(parsed.ownedSkins)) {
@@ -212,12 +459,24 @@ export function loadProgress(): PlayerProgress {
       parsed.equippedSkin && ownedSet.has(parsed.equippedSkin)
         ? parsed.equippedSkin
         : 'classic';
+    const ownedWorldSet = new Set<WorldThemeId>(['savanna', 'snow']);
+    if (Array.isArray(parsed.ownedWorlds)) {
+      for (const w of parsed.ownedWorlds) {
+        if (WORLD_THEMES.some((k) => k.id === w)) ownedWorldSet.add(w);
+      }
+    }
+    const equippedWorld: WorldThemeId =
+      parsed.equippedWorld && ownedWorldSet.has(parsed.equippedWorld)
+        ? parsed.equippedWorld
+        : 'savanna';
     const clampLvl = (v: unknown) =>
       Math.max(0, Math.min(4, Number.isFinite(Number(v)) ? Math.floor(Number(v)) : 0));
     return {
       fruits: Math.max(0, Math.floor(Number(parsed.fruits) || 0)),
       ownedSkins: Array.from(ownedSet),
       equippedSkin: equipped,
+      ownedWorlds: Array.from(ownedWorldSet),
+      equippedWorld,
       upgrades: {
         stampede: clampLvl(parsed.upgrades?.stampede),
         magnet: clampLvl(parsed.upgrades?.magnet),
@@ -225,8 +484,17 @@ export function loadProgress(): PlayerProgress {
       },
     };
   } catch {
-    return {...DEFAULT_PROGRESS, ownedSkins: [...DEFAULT_PROGRESS.ownedSkins], upgrades: {...DEFAULT_PROGRESS.upgrades}};
+    return {
+      ...DEFAULT_PROGRESS,
+      ownedSkins: [...DEFAULT_PROGRESS.ownedSkins],
+      ownedWorlds: [...DEFAULT_PROGRESS.ownedWorlds],
+      upgrades: {...DEFAULT_PROGRESS.upgrades},
+    };
   }
+}
+
+export function getWorldById(id: WorldThemeId): WorldThemeDef {
+  return WORLD_THEMES.find((w) => w.id === id) ?? WORLD_THEMES[0];
 }
 
 export function saveProgress(progress: PlayerProgress): void {
