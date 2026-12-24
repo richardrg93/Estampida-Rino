@@ -71,15 +71,18 @@ import {
 } from './utils/multiplayer';
 import {
   ANIMAL_CATALOG,
+  ARCADE_STAGES,
   getAnimalById,
   getEffectiveFruitFuryGain,
   getEffectiveMagnetDuration,
   getEffectiveStampedeDuration,
   getSkinById,
   getWorldById,
+  loadBestArcadeStage,
   loadProgress,
   REVIVE_COST,
   RHINO_SKINS,
+  saveBestArcadeStage,
   saveProgress,
   UPGRADE_DEFS,
   WORLD_THEMES,
@@ -139,6 +142,9 @@ const INITIAL_HUD: RunnerHudSnapshot = {
   reverseActive: false,
   fartDashCooldown: 0,
   canFlipNow: false,
+  arcadeStageIndex: 0,
+  arcadeStageDist: 0,
+  arcadeStageGoal: 0,
 };
 
 function HeartIcon({filled}: {filled: boolean}) {
@@ -202,6 +208,10 @@ export default function App() {
   const [dailyChest, setDailyChest] = useState<DailyChestState>(() => loadDailyChest());
   const [missionBanner, setMissionBanner] = useState<string>('');
   const missionBannerTimerRef = useRef<number | null>(null);
+  const [isArcadeMode, setIsArcadeMode] = useState<boolean>(false);
+  const [bestArcadeStage, setBestArcadeStage] = useState<number>(() => loadBestArcadeStage());
+  const [portalBanner, setPortalBanner] = useState<string>('');
+  const portalBannerTimerRef = useRef<number | null>(null);
   const [shopTab, setShopTab] = useState<'animals' | 'skins' | 'worlds' | 'upgrades'>('animals');
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [reviveTrigger, setReviveTrigger] = useState(0);
@@ -431,6 +441,7 @@ export default function App() {
         challenge?: ActiveChallenge | null;
         liveRace?: boolean;
         goalMeters?: number;
+        arcade?: boolean;
       },
     ) => {
       levelStartScoreRef.current = score;
@@ -443,12 +454,15 @@ export default function App() {
       setIsLeaderboardOpen(false);
       setIsMissionsOpen(false);
       setVisibleToast(null);
+      setPortalBanner('');
       setPopups([]);
       setScoreSubmittedNotice('');
 
       const nextSeed = opts?.seed ?? generateTrackSeed();
+      const nextArcade = Boolean(opts?.arcade);
+      setIsArcadeMode(nextArcade);
       setTrackSeed(nextSeed);
-      setOverrideWorld(opts?.worldId ?? null);
+      setOverrideWorld(nextArcade ? 'savanna' : (opts?.worldId ?? null));
       setActiveChallenge(opts?.challenge ?? null);
       const nextLive = Boolean(opts?.liveRace);
       setIsLiveRace(nextLive);
@@ -485,13 +499,76 @@ export default function App() {
     [sdk],
   );
 
+  const handleStartArcade = useCallback(() => {
+    startRun(1, 0, {
+      arcade: true,
+      worldId: 'savanna',
+      challenge: null,
+      liveRace: false,
+    });
+  }, [startRun]);
+
+  const handleStartEndless = useCallback(() => {
+    startRun(1, 0, {
+      arcade: false,
+      worldId: null,
+      challenge: null,
+      liveRace: false,
+    });
+  }, [startRun]);
+
+  const handleArcadeWorldAdvance = useCallback(
+    (nextWorldId: WorldThemeId, nextStageIdx: number, stageBonusFruits: number) => {
+      setOverrideWorld(nextWorldId);
+      setBestArcadeStage(saveBestArcadeStage(nextStageIdx));
+      const w = getWorldById(nextWorldId);
+      setPortalBanner(
+        `🌀 ¡MUNDO ${nextStageIdx + 1}/5: ${w.emoji} ${w.name.toUpperCase()}! +${stageBonusFruits} 🍊 · +1 ♥`,
+      );
+      if (portalBannerTimerRef.current !== null) {
+        window.clearTimeout(portalBannerTimerRef.current);
+      }
+      portalBannerTimerRef.current = window.setTimeout(() => {
+        setPortalBanner('');
+        portalBannerTimerRef.current = null;
+      }, 2700);
+    },
+    [],
+  );
+
+  const handleArcadeVictory = useCallback(
+    (finalScore: number, totalDistance: number, _grandPrizeFruits: number) => {
+      setBestArcadeStage(saveBestArcadeStage(5));
+      if (finalScore >= 100) {
+        setScoreSubmittedNotice('Guardando en Ranking Online...');
+        void submitOnlineScore({
+          nickname,
+          score: finalScore,
+          distance: totalDistance,
+          skinId: progress.equippedSkin,
+          worldId: 'neon',
+          trackSeed,
+        })
+          .then((ok) => {
+            setScoreSubmittedNotice(
+              ok ? `✓ ¡Victoria Arcade guardada en el Ranking Online!` : '',
+            );
+          })
+          .catch(() => setScoreSubmittedNotice(''));
+      }
+    },
+    [nickname, progress.equippedSkin, trackSeed],
+  );
+
   const initGame = useCallback(() => {
     if (persistenceEnabled && !runWonRef.current) {
-      startRun(gameStateRef.current.level, levelStartScoreRef.current);
+      startRun(gameStateRef.current.level, levelStartScoreRef.current, {
+        arcade: isArcadeMode,
+      });
     } else {
-      startRun(1, 0);
+      handleStartArcade();
     }
-  }, [startRun, persistenceEnabled]);
+  }, [startRun, persistenceEnabled, isArcadeMode, handleStartArcade]);
 
   const resetGame = useCallback(() => {
     startRun(1, 0);
@@ -1302,6 +1379,9 @@ export default function App() {
           activeWorld={activeWorld}
           trackSeed={trackSeed}
           raceGoalMeters={activeRaceGoal}
+          arcadeMode={isArcadeMode && !isLiveRace}
+          onArcadeWorldAdvance={handleArcadeWorldAdvance}
+          onArcadeVictory={handleArcadeVictory}
           rivalsRef={isLiveRace ? rivalsMapRef : undefined}
           rivalRoster={rivalRoster}
           onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
@@ -1427,6 +1507,42 @@ export default function App() {
                 </div>
               </div>
             )}
+            {isArcadeMode && !isLiveRace && hud.arcadeStageGoal > 0 && (
+              <div className="absolute top-2 left-3 right-3 flex flex-col items-center gap-1 pointer-events-none z-20">
+                <div className="w-full max-w-md rounded-full bg-[#1a0d07]/85 border border-amber-400/75 px-3 py-1.5 shadow-lg">
+                  <div className="flex items-center justify-between text-[10px] font-black text-amber-200 mb-0.5">
+                    <span>
+                      MUNDO {hud.arcadeStageIndex + 1}/5 · {activeWorld.emoji} {activeWorld.name}
+                    </span>
+                    <span className="tabular-nums">
+                      {Math.min(hud.arcadeStageDist, hud.arcadeStageGoal)}/{hud.arcadeStageGoal}m
+                    </span>
+                  </div>
+                  <div className="relative w-full h-2.5 flex items-center">
+                    <div className="w-full h-1.5 rounded-full bg-amber-950/90 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-400 via-cyan-400 to-fuchsia-400 transition-all duration-100"
+                        style={{
+                          width: `${Math.min(100, Math.round((hud.arcadeStageDist / hud.arcadeStageGoal) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="absolute right-0 -top-1 text-xs">
+                      {hud.arcadeStageIndex < ARCADE_STAGES.length - 1
+                        ? `🌀${getWorldById(ARCADE_STAGES[hud.arcadeStageIndex + 1].worldId).emoji}`
+                        : '🏁'}
+                    </span>
+                    <span
+                      className="absolute -top-1.5 -translate-x-1/2 text-sm transition-all duration-100 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]"
+                      style={{
+                        left: `${Math.min(92, Math.max(3, (hud.arcadeStageDist / hud.arcadeStageGoal) * 92))}%`,
+                      }}>
+                      {activeAnimalDef.emoji}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
             {activeChallenge && !isLiveRace && (
               <div className="absolute top-2 left-0 right-0 flex justify-center pointer-events-none z-20">
                 <div
@@ -1442,6 +1558,15 @@ export default function App() {
               </div>
             )}
           </>
+        )}
+
+        {/* Celebratory Live World Portal Transition Banner (Option B!) */}
+        {portalBanner && (
+          <div className="absolute top-16 left-3 right-3 flex justify-center pointer-events-none z-30">
+            <div className="px-4 py-2 rounded-2xl bg-gradient-to-r from-cyan-500 via-fuchsia-500 to-amber-400 text-slate-950 border-2 border-white text-xs sm:text-sm font-black shadow-2xl animate-pulse text-center">
+              {portalBanner}
+            </div>
+          </div>
         )}
 
         {/* Celebratory Live Mission Complete / Daily Chest Banner */}
@@ -1591,16 +1716,37 @@ export default function App() {
             </div>
 
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={initGame}
-                autoFocus
-                data-testid="start-button"
-                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black tracking-wide flex items-center justify-center gap-2 border-2 border-yellow-100 shadow-lg cursor-pointer"
-                style={{fontFamily: THEME.fontDisplay}}>
-                <Play size={20} fill="#2e180c" />
-                JUGAR
-              </button>
+              <div className="w-full grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleStartArcade}
+                  autoFocus
+                  data-testid="start-button"
+                  className="w-full min-h-[50px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#2e180c] text-sm sm:text-base font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-100 shadow-lg cursor-pointer"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  <span className="flex items-center gap-1.5">
+                    <Play size={17} fill="#2e180c" />
+                    ARCADE
+                  </span>
+                  <span className="text-[10px] font-extrabold text-[#4a2512]">
+                    {bestArcadeStage >= 5
+                      ? '🏆 5/5 Completado'
+                      : bestArcadeStage > 0
+                        ? `Sabana→Neón (${bestArcadeStage}/5)`
+                        : 'Sabana 800m → Portales'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartEndless}
+                  className="w-full min-h-[50px] px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-[0.98] text-slate-950 text-sm sm:text-base font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-emerald-100 shadow-lg cursor-pointer"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  <span>♾️ INFINITO</span>
+                  <span className="text-[10px] font-extrabold text-emerald-950">
+                    {activeWorld.emoji} {activeWorld.name}
+                  </span>
+                </button>
+              </div>
               <div className="w-full grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -2324,23 +2470,35 @@ export default function App() {
         />
       )}
 
-      {/* Game Over / Race Finish Screen */}
-      {gameState.status === 'GAME_OVER' &&
+      {/* Game Over / Race Finish / Arcade Victory Screen */}
+      {(gameState.status === 'GAME_OVER' || gameState.status === 'VICTORY') &&
         !isShopOpen &&
         !isMultiplayerOpen &&
         !isLeaderboardOpen &&
         !isMissionsOpen && (
-        <MenuOverlay tone="danger" zIndex={50} backdropClassName="bg-black/75">
+        <MenuOverlay
+          tone={gameState.status === 'VICTORY' ? 'victory' : 'danger'}
+          zIndex={50}
+          backdropClassName="bg-black/75">
           <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331610] border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
             <h2
               className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300 text-center"
               style={{fontFamily: THEME.fontDisplay}}>
-              {isLiveRace && hud.finishedRace
-                ? liveStandings[0]?.isMe
-                  ? '🏆 ¡GANASTE LA CARRERA!'
-                  : '🏁 ¡CRUZASTE LA META!'
-                : 'FIN DE LA ESTAMPIDA'}
+              {gameState.status === 'VICTORY'
+                ? '🏆 ¡CAMPEÓN ARCADE!'
+                : isLiveRace && hud.finishedRace
+                  ? liveStandings[0]?.isMe
+                    ? '🏆 ¡GANASTE LA CARRERA!'
+                    : '🏁 ¡CRUZASTE LA META!'
+                  : isArcadeMode
+                    ? `CAÍSTE EN MUNDO ${hud.arcadeStageIndex + 1}/5`
+                    : 'FIN DE LA ESTAMPIDA'}
             </h2>
+            {gameState.status === 'VICTORY' && (
+              <div className="w-full rounded-xl bg-emerald-950/85 border border-emerald-400 p-2 text-center text-xs font-black text-emerald-200">
+                🌀 ¡Completaste los 5 Mundos (Sabana → Nieve → Selva → Volcán → Neón)! Premio final: +100 🍊
+              </div>
+            )}
 
             <div className="w-full grid grid-cols-2 gap-2 text-center">
               <div className="rounded-xl bg-[#4a2216] border border-amber-500/40 p-2">
@@ -2413,6 +2571,42 @@ export default function App() {
                 )}
               </div>
             )}
+            {isArcadeMode && !isLiveRace && hud.arcadeStageGoal > 0 && (
+              <div className="absolute top-2 left-3 right-3 flex flex-col items-center gap-1 pointer-events-none z-20">
+                <div className="w-full max-w-md rounded-full bg-[#1a0d07]/85 border border-amber-400/75 px-3 py-1.5 shadow-lg">
+                  <div className="flex items-center justify-between text-[10px] font-black text-amber-200 mb-0.5">
+                    <span>
+                      MUNDO {hud.arcadeStageIndex + 1}/5 · {activeWorld.emoji} {activeWorld.name}
+                    </span>
+                    <span className="tabular-nums">
+                      {Math.min(hud.arcadeStageDist, hud.arcadeStageGoal)}/{hud.arcadeStageGoal}m
+                    </span>
+                  </div>
+                  <div className="relative w-full h-2.5 flex items-center">
+                    <div className="w-full h-1.5 rounded-full bg-amber-950/90 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-400 via-cyan-400 to-fuchsia-400 transition-all duration-100"
+                        style={{
+                          width: `${Math.min(100, Math.round((hud.arcadeStageDist / hud.arcadeStageGoal) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="absolute right-0 -top-1 text-xs">
+                      {hud.arcadeStageIndex < ARCADE_STAGES.length - 1
+                        ? `🌀${getWorldById(ARCADE_STAGES[hud.arcadeStageIndex + 1].worldId).emoji}`
+                        : '🏁'}
+                    </span>
+                    <span
+                      className="absolute -top-1.5 -translate-x-1/2 text-sm transition-all duration-100 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]"
+                      style={{
+                        left: `${Math.min(92, Math.max(3, (hud.arcadeStageDist / hud.arcadeStageGoal) * 92))}%`,
+                      }}>
+                      {activeAnimalDef.emoji}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
             {activeChallenge && !isLiveRace && (
               <div
                 className={`w-full rounded-xl p-2 text-center text-xs font-black border ${
@@ -2432,7 +2626,7 @@ export default function App() {
             )}
 
             {/* One-time Revive with Golden Fruits */}
-            {!hud.revivedUsed && !isLiveRace && (
+            {!hud.revivedUsed && !isLiveRace && gameState.status !== 'VICTORY' && (
               <button
                 type="button"
                 disabled={progress.fruits < REVIVE_COST}
@@ -2475,7 +2669,9 @@ export default function App() {
                           challenge: activeChallenge,
                           liveRace: false,
                         })
-                      : initGame()
+                      : isArcadeMode
+                        ? handleStartArcade()
+                        : handleStartEndless()
                   }
                   autoFocus
                   data-testid="restart-button"

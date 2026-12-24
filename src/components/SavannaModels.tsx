@@ -1792,6 +1792,47 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
     );
   }
 
+  if (kind === 'worldPortal') {
+    // Glowing swirling 3D World Portal archway (Option B live world transition!)
+    return (
+      <group>
+        {/* Glowing ground energy strip */}
+        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[11.2, 1.8]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.75} toneMapped={false} />
+        </mesh>
+        {/* Left & Right glowing portal pillars */}
+        <mesh position={[-5.4, 3.0, 0]}>
+          <boxGeometry args={[0.85, 6.0, 0.85]} />
+          <meshStandardMaterial color="#0ea5e9" emissive="#22d3ee" emissiveIntensity={1.5} toneMapped={false} />
+        </mesh>
+        <mesh position={[5.4, 3.0, 0]}>
+          <boxGeometry args={[0.85, 6.0, 0.85]} />
+          <meshStandardMaterial color="#0ea5e9" emissive="#22d3ee" emissiveIntensity={1.5} toneMapped={false} />
+        </mesh>
+        {/* Top glowing portal beam */}
+        <mesh position={[0, 5.9, 0]}>
+          <boxGeometry args={[11.6, 0.85, 0.85]} />
+          <meshStandardMaterial color="#a855f7" emissive="#e879f9" emissiveIntensity={1.5} toneMapped={false} />
+        </mesh>
+        {/* Swirling center vortex ring */}
+        <mesh position={[0, 2.9, 0]}>
+          <torusGeometry args={[2.55, 0.24, 8, 20]} />
+          <meshBasicMaterial color="#f0abfc" toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 2.9, 0]}>
+          <torusGeometry args={[1.65, 0.16, 6, 16]} />
+          <meshBasicMaterial color="#67e8f9" toneMapped={false} />
+        </mesh>
+        {/* Translucent portal shimmer curtain */}
+        <mesh position={[0, 2.9, 0]}>
+          <planeGeometry args={[10.0, 5.4]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.22} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
+    );
+  }
+
   if (kind === 'finishLine') {
     return (
       <group>

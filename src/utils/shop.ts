@@ -684,3 +684,38 @@ export function getEffectiveMagnetDuration(progress: PlayerProgress): number {
 export function getEffectiveFruitFuryGain(progress: PlayerProgress): number {
   return 20 + progress.upgrades.fury * 4;
 }
+
+export interface ArcadeStageDef {
+  stageNumber: number;
+  worldId: WorldThemeId;
+  goalMeters: number;
+  rewardFruits: number;
+}
+
+export const ARCADE_STAGES: ArcadeStageDef[] = [
+  {stageNumber: 1, worldId: 'savanna', goalMeters: 800, rewardFruits: 20},
+  {stageNumber: 2, worldId: 'snow', goalMeters: 950, rewardFruits: 25},
+  {stageNumber: 3, worldId: 'jungle', goalMeters: 1100, rewardFruits: 30},
+  {stageNumber: 4, worldId: 'volcano', goalMeters: 1250, rewardFruits: 35},
+  {stageNumber: 5, worldId: 'neon', goalMeters: 1400, rewardFruits: 100},
+];
+
+const ARCADE_BEST_KEY = 'rhino_stampede_best_arcade_stage_v1';
+
+export function loadBestArcadeStage(): number {
+  try {
+    return Math.max(0, Math.min(5, parseInt(localStorage.getItem(ARCADE_BEST_KEY) || '0', 10) || 0));
+  } catch {
+    return 0;
+  }
+}
+
+export function saveBestArcadeStage(clearedStageCount: number): number {
+  const best = Math.max(loadBestArcadeStage(), Math.min(5, clearedStageCount));
+  try {
+    localStorage.setItem(ARCADE_BEST_KEY, String(best));
+  } catch {
+    // Ignore storage errors
+  }
+  return best;
+}

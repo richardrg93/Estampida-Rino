@@ -60,6 +60,7 @@ export type ObstacleKind =
   | 'explorer'
   | 'jeep'
   | 'rollingBoulder'
+  | 'worldPortal'
   | 'finishLine';
 
 /** Time-of-day dynamic lighting phases. */
@@ -132,4 +133,7 @@ export interface RunnerHudSnapshot {
   reverseActive: boolean;
   fartDashCooldown: number; // 0 when ready
   canFlipNow: boolean;
+  arcadeStageIndex: number; // 0..4 in Arcade mode
+  arcadeStageDist: number; // meters run inside current stage
+  arcadeStageGoal: number; // meters required for current stage (0 when not Arcade)
 }

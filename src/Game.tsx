@@ -39,11 +39,13 @@ import {haptics} from './utils/haptics';
 import type {MissionMetric} from './utils/missions';
 import type {RivalTelemetry} from './utils/multiplayer';
 import {
+  ARCADE_STAGES,
   getSkinById,
   type AnimalId,
   type RhinoSkinDef,
   type RhinoSkinId,
   type WorldThemeDef,
+  type WorldThemeId,
 } from './utils/shop';
 
 declare interface PlaygroundWindow extends Window {
@@ -215,6 +217,17 @@ interface SceneProps {
   activeWorld: WorldThemeDef;
   trackSeed: number;
   raceGoalMeters?: number;
+  arcadeMode?: boolean;
+  onArcadeWorldAdvance?: (
+    nextWorldId: WorldThemeId,
+    nextStageIdx: number,
+    stageBonusFruits: number,
+  ) => void;
+  onArcadeVictory?: (
+    finalScore: number,
+    totalDistance: number,
+    grandPrizeFruits: number,
+  ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
@@ -333,6 +346,8 @@ function getObstacleBounds(kind: ObstacleKind, scale = 1) {
       return {halfW: 1.18, halfH: 1.45, halfD: 1.55};
     case 'rollingBoulder':
       return {halfW: 1.0, halfH: 1.08, halfD: 1.0};
+    case 'worldPortal':
+      return {halfW: 6.0, halfH: 5.5, halfD: 0.9};
     case 'finishLine':
       return {halfW: 6.0, halfH: 5.5, halfD: 0.8};
   }
@@ -483,6 +498,9 @@ function Scene({
   activeWorld,
   trackSeed,
   raceGoalMeters = 0,
+  arcadeMode = false,
+  onArcadeWorldAdvance,
+  onArcadeVictory,
   rivalsRef,
   rivalRoster,
   onLiveTelemetry,
@@ -576,6 +594,9 @@ function Scene({
   const waveRngRef = useRef<() => number>(createSeededRng(trackSeed || 1337));
   const nextMilestoneDistRef = useRef(getConfig('gauntletInterval'));
   const finishSpawnedRef = useRef(false);
+  const arcadeStageIdxRef = useRef(0);
+  const arcadeStageStartDistRef = useRef(0);
+  const arcadePortalSpawnedRef = useRef(false);
   const raceStartMsRef = useRef<number>(0);
   const lastMissionDistStepRef = useRef(0);
 
@@ -876,9 +897,16 @@ function Scene({
         reverseActive: s.reverseActive,
         fartDashCooldown: Math.ceil(s.fartDashCooldown),
         canFlipNow: !s.grounded && !s.flippedThisJump,
+        arcadeStageIndex: arcadeStageIdxRef.current,
+        arcadeStageDist: arcadeMode
+          ? Math.max(0, Math.floor(s.distance - arcadeStageStartDistRef.current))
+          : 0,
+        arcadeStageGoal: arcadeMode
+          ? (ARCADE_STAGES[arcadeStageIdxRef.current]?.goalMeters ?? 800)
+          : 0,
       });
     },
-    [bestScoreRef, onHudUpdate, stampedeDuration],
+    [arcadeMode, bestScoreRef, onHudUpdate, stampedeDuration],
   );
 
   const makeObs = useCallback(
@@ -1608,6 +1636,98 @@ function Scene({
       if (distStep > lastMissionDistStepRef.current) {
         onMissionEvent?.('distance', (distStep - lastMissionDistStepRef.current) * 50);
         lastMissionDistStepRef.current = distStep;
+      }
+
+      // Modo Arcade: Live 3D World Portals (Option B: seamless world switch without stopping!)
+      if (arcadeMode && raceGoalMeters <= 0 && !s.ended) {
+        const curIdx = arcadeStageIdxRef.current;
+        const stage = ARCADE_STAGES[curIdx];
+        if (stage) {
+          const stageDist = s.distance - arcadeStageStartDistRef.current;
+          const isFinalStage = curIdx >= ARCADE_STAGES.length - 1;
+          if (!arcadePortalSpawnedRef.current && stageDist >= stage.goalMeters - 55) {
+            arcadePortalSpawnedRef.current = true;
+            const portalZ = -((stage.goalMeters - stageDist) / 0.48);
+            obstaclesDataRef.current.push(
+              makeObs(isFinalStage ? 'finishLine' : 'worldPortal', 0, portalZ),
+            );
+            setObstaclesState([...obstaclesDataRef.current]);
+            pushToast(
+              isFinalStage
+                ? '🏁 ¡META FINAL DEL MODO ARCADE!'
+                : '🌀 ¡PORTAL AL SIGUIENTE MUNDO!',
+              'gold',
+            );
+          }
+          if (stageDist >= stage.goalMeters) {
+            if (!isFinalStage) {
+              const reward = stage.rewardFruits;
+              const nextIdx = curIdx + 1;
+              arcadeStageIdxRef.current = nextIdx;
+              arcadeStageStartDistRef.current = s.distance;
+              arcadePortalSpawnedRef.current = false;
+              const nextStage = ARCADE_STAGES[nextIdx];
+
+              // Reward, +1 heart, 2.5s safe grace & clear hazards right behind the portal!
+              s.hearts = Math.min(s.maxHearts, s.hearts + 1);
+              s.invulnTimer = Math.max(s.invulnTimer, 2.5);
+              s.surgeTimer = Math.max(s.surgeTimer, 1.8);
+              s.scoreFloat += Math.round(500 * scoreMult);
+              s.runFruits += reward;
+              onEarnFruits(reward);
+              onMissionEvent?.('fruits', reward);
+
+              let cleared = false;
+              for (const obs of obstaclesDataRef.current) {
+                if (!obs.smashed && isHazard(obs.kind) && obs.z > -22 && obs.z < 8) {
+                  obs.smashed = true;
+                  cleared = true;
+                }
+              }
+              if (cleared) {
+                obstaclesDataRef.current = obstaclesDataRef.current.filter((o) => !o.smashed);
+                setObstaclesState([...obstaclesDataRef.current]);
+              }
+
+              spawnDust(s.rhinoX, 1.0, 0, 26, '#22d3ee', 2.0, 1.45);
+              spawnDust(s.rhinoX, 1.2, 0, 14, '#e879f9', 1.8, 1.3);
+              gameAudio.playPowerupChime();
+              haptics.stampede();
+              emitWorldPopup(
+                s.rhinoX,
+                2.6,
+                0,
+                `🌀 ¡MUNDO ${nextIdx + 1}/5!`,
+                'surge',
+                `+${reward} 🍊 · +1 ♥`,
+              );
+              onArcadeWorldAdvance?.(nextStage.worldId, nextIdx, reward);
+              pushHud('');
+            } else {
+              // 🏆 GRAND FINALE: Beat Mundo 5 (Ciudad Neón)!
+              s.ended = true;
+              s.finishedRace = true;
+              const grandPrize = stage.rewardFruits;
+              const finalScore = Math.floor(s.scoreFloat) + 2000;
+              s.scoreFloat = finalScore;
+              s.runFruits += grandPrize;
+              onEarnFruits(grandPrize);
+              onMissionEvent?.('fruits', grandPrize);
+              if (finalScore > bestScoreRef.current) bestScoreRef.current = finalScore;
+              spawnDust(s.rhinoX, 0.8, 0, 30, '#fde047', 2.1, 1.5);
+              gameAudio.playPowerupChime();
+              haptics.stampede();
+              onArcadeVictory?.(finalScore, Math.floor(s.distance), grandPrize);
+              pushHud('');
+              setGameState((prev) => ({
+                ...prev,
+                score: finalScore,
+                status: 'VICTORY',
+              }));
+              return;
+            }
+          }
+        }
       }
 
       // Multiplayer Race 3D Finish Line spawn & crossing!
@@ -3083,6 +3203,9 @@ export function Game({
   activeWorld,
   trackSeed,
   raceGoalMeters = 0,
+  arcadeMode = false,
+  onArcadeWorldAdvance,
+  onArcadeVictory,
   rivalsRef,
   rivalRoster,
   onLiveTelemetry,
@@ -3111,6 +3234,17 @@ export function Game({
   activeWorld: WorldThemeDef;
   trackSeed: number;
   raceGoalMeters?: number;
+  arcadeMode?: boolean;
+  onArcadeWorldAdvance?: (
+    nextWorldId: WorldThemeId,
+    nextStageIdx: number,
+    stageBonusFruits: number,
+  ) => void;
+  onArcadeVictory?: (
+    finalScore: number,
+    totalDistance: number,
+    grandPrizeFruits: number,
+  ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   onLiveTelemetry?: (snap: {
@@ -3225,6 +3359,9 @@ export function Game({
                 activeWorld={activeWorld}
                 trackSeed={trackSeed}
                 raceGoalMeters={raceGoalMeters}
+                arcadeMode={arcadeMode}
+                onArcadeWorldAdvance={onArcadeWorldAdvance}
+                onArcadeVictory={onArcadeVictory}
                 rivalsRef={rivalsRef}
                 rivalRoster={rivalRoster}
                 onLiveTelemetry={onLiveTelemetry}
