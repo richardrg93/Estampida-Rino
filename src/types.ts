@@ -34,6 +34,13 @@ export interface Particle {
   [key: string]: any;
 }
 
+export type FruitVariant =
+  | 'berry'
+  | 'watermelon'
+  | 'banana'
+  | 'pineapple'
+  | 'rainbow';
+
 /** Runner obstacle & prop categories. */
 export type ObstacleKind =
   | 'crate'
@@ -46,6 +53,7 @@ export type ObstacleKind =
   | 'mud'
   | 'barricade'
   | 'ramp'
+  | 'trampoline'
   | 'fruit'
   | 'heartPickup'
   | 'magnetPickup'
@@ -93,6 +101,7 @@ export interface RunnerObstacle {
   spinZ?: number;
   moveDir?: number;
   moveSpeed?: number;
+  fruitKind?: FruitVariant;
   [key: string]: any;
 }
 
@@ -120,4 +129,7 @@ export interface RunnerHudSnapshot {
   revivedUsed: boolean;
   shieldActive: boolean;
   finishedRace: boolean;
+  reverseActive: boolean;
+  fartDashCooldown: number; // 0 when ready
+  canFlipNow: boolean;
 }

@@ -136,6 +136,9 @@ const INITIAL_HUD: RunnerHudSnapshot = {
   revivedUsed: false,
   shieldActive: false,
   finishedRace: false,
+  reverseActive: false,
+  fartDashCooldown: 0,
+  canFlipNow: false,
 };
 
 function HeartIcon({filled}: {filled: boolean}) {
@@ -732,6 +735,9 @@ export default function App() {
         score: number;
         hearts: number;
         stampede: boolean;
+        flipping?: boolean;
+        reverse?: boolean;
+        farting?: boolean;
         ended: boolean;
         finished?: boolean;
         finishTimeSec?: number;
@@ -1221,6 +1227,13 @@ export default function App() {
               </div>
             )}
 
+            {/* Active Reverse / Moonwalk Badge */}
+            {hud.reverseActive && (
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-fuchsia-500 text-white text-[11px] sm:text-xs font-black whitespace-nowrap shadow-sm">
+                <span>↩️ ATRÁS x1.25</span>
+              </div>
+            )}
+
             {/* Fury Meter Bar */}
             <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#472512] border border-amber-400/50 shrink-0">
               <Zap
@@ -1491,28 +1504,55 @@ export default function App() {
               style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}
             />
             <div
-              className="absolute right-8 flex flex-wrap justify-end items-end gap-3 max-w-[calc(50%-40px)]"
+              className="absolute right-6 flex flex-wrap justify-end items-end gap-2.5 max-w-[calc(54%-24px)]"
               style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}>
               <TapButton
                 touch={touchRef}
+                name="reverse"
+                ariaLabel="Caminar hacia atrás"
+                testId="mobile-reverse"
+                className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 font-black text-[9px] leading-tight shrink-0 flex-col ${
+                  hud.reverseActive
+                    ? 'bg-fuchsia-500 border-fuchsia-100 text-white shadow-[0_0_14px_rgba(217,70,239,0.9)]'
+                    : 'bg-[#2e180c]/65 border-amber-300/60 text-amber-200'
+                }`}>
+                <span className="text-sm leading-none">↩️</span>
+                <span>ATRÁS</span>
+              </TapButton>
+              <TapButton
+                touch={touchRef}
                 name="stampede"
-                ariaLabel="Activar Estampida"
+                ariaLabel="Turbo Pedo / Estampida"
                 testId="mobile-stampede"
                 className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 font-black text-[10px] leading-tight shrink-0 flex-col ${
                   furyFull || hud.stampedeActive
-                    ? 'bg-amber-400 border-yellow-100 text-[#2e180c] shadow-[0_0_18px_rgba(255,204,40,0.9)] animate-pulse'
-                    : 'bg-[#2e180c]/60 border-amber-300/60 text-amber-200'
+                    ? 'bg-lime-400 border-yellow-100 text-[#1a2e05] shadow-[0_0_18px_rgba(163,230,53,0.95)] animate-pulse'
+                    : hud.fartDashCooldown <= 0
+                      ? 'bg-lime-600/85 border-lime-200 text-white shadow-[0_0_12px_rgba(132,204,22,0.7)]'
+                      : 'bg-[#2e180c]/60 border-amber-300/60 text-amber-200'
                 }`}>
-                <Zap size={16} />
-                <span>{hud.stampedeActive ? 'ON' : furyFull ? '¡YA!' : `${hud.fury}%`}</span>
+                <span className="text-base leading-none">💨</span>
+                <span>
+                  {hud.stampedeActive
+                    ? 'ON'
+                    : furyFull
+                      ? '¡MEGA!'
+                      : hud.fartDashCooldown <= 0
+                        ? 'PEDO'
+                        : `${hud.fartDashCooldown}s`}
+                </span>
               </TapButton>
               <TapButton
                 touch={touchRef}
                 name="jump"
-                ariaLabel="Saltar"
+                ariaLabel={hud.canFlipNow ? 'Voltereta 360' : 'Saltar'}
                 testId="mobile-jump"
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-amber-100 bg-amber-600/80 text-white font-black text-xs tracking-wide shrink-0 shadow-lg">
-                SALTAR
+                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 font-black text-xs tracking-wide shrink-0 shadow-lg flex-col ${
+                  hud.canFlipNow
+                    ? 'border-cyan-100 bg-cyan-500/90 text-slate-950 shadow-[0_0_16px_rgba(34,211,238,0.9)]'
+                    : 'border-amber-100 bg-amber-600/80 text-white'
+                }`}>
+                <span>{hud.canFlipNow ? '🤸 FLIP' : 'SALTAR'}</span>
               </TapButton>
             </div>
           </div>

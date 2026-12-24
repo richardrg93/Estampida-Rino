@@ -2,7 +2,7 @@ import {useFrame} from '@react-three/fiber';
 import React, {useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {THEME} from '../constants';
-import type {ObstacleKind} from '../types';
+import type {FruitVariant, ObstacleKind} from '../types';
 import {
   getSkinById,
   getWorldById,
@@ -309,6 +309,7 @@ export interface RhinoAnimRefs {
   earR: THREE.Group | null;
   tail: THREE.Group | null;
   aura: THREE.Mesh | null;
+  fartPuff: THREE.Group | null;
   hornMain: THREE.MeshStandardMaterial | null;
   hornSmall: THREE.MeshStandardMaterial | null;
   bodyMat: THREE.MeshStandardMaterial | null;
@@ -639,6 +640,22 @@ export function RhinoModel({
           toneMapped={false}
         />
       </mesh>
+
+      {/* Hilarious Green Cartoon Turbo-Fart Cloud behind the tail! */}
+      <group ref={setRef('fartPuff')} position={[0, 1.15, 1.85]} visible={false}>
+        <mesh position={[0, 0, 0]}>
+          <dodecahedronGeometry args={[0.72, 0]} />
+          <meshBasicMaterial color="#84cc16" transparent opacity={0.86} toneMapped={false} />
+        </mesh>
+        <mesh position={[-0.52, 0.24, 0.42]}>
+          <dodecahedronGeometry args={[0.48, 0]} />
+          <meshBasicMaterial color="#a3e635" transparent opacity={0.78} toneMapped={false} />
+        </mesh>
+        <mesh position={[0.48, -0.14, 0.56]}>
+          <dodecahedronGeometry args={[0.52, 0]} />
+          <meshBasicMaterial color="#4ade80" transparent opacity={0.74} toneMapped={false} />
+        </mesh>
+      </group>
 
       {/* Stampede Golden Point Light */}
       <pointLight
@@ -1020,6 +1037,22 @@ function AltAnimalModel({
           toneMapped={false}
         />
       </mesh>
+
+      {/* Hilarious Green Cartoon Turbo-Fart Cloud behind the tail! */}
+      <group ref={setRef('fartPuff')} position={[0, 1.12, 1.85]} visible={false}>
+        <mesh position={[0, 0, 0]}>
+          <dodecahedronGeometry args={[0.72, 0]} />
+          <meshBasicMaterial color="#84cc16" transparent opacity={0.86} toneMapped={false} />
+        </mesh>
+        <mesh position={[-0.52, 0.24, 0.42]}>
+          <dodecahedronGeometry args={[0.48, 0]} />
+          <meshBasicMaterial color="#a3e635" transparent opacity={0.78} toneMapped={false} />
+        </mesh>
+        <mesh position={[0.48, -0.14, 0.56]}>
+          <dodecahedronGeometry args={[0.52, 0]} />
+          <meshBasicMaterial color="#4ade80" transparent opacity={0.74} toneMapped={false} />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -1171,6 +1204,7 @@ export const RedCliff = React.memo(function RedCliff({
  */
 export const ObstacleMesh = React.memo(function ObstacleMesh({
   kind,
+  fruitKind = 'berry',
   world = getWorldById('savanna'),
   scale = 1,
   innerRotY = 0,
@@ -1180,6 +1214,7 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
   highSpeedRef,
 }: {
   kind: ObstacleKind;
+  fruitKind?: FruitVariant;
   world?: WorldThemeDef;
   scale?: number;
   innerRotY?: number;
@@ -1190,6 +1225,7 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
 }) {
   const fruitRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const rainbowMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const expLeftArm = useRef<THREE.Mesh>(null);
   const expRightArm = useRef<THREE.Mesh>(null);
   const expLeftLeg = useRef<THREE.Mesh>(null);
@@ -1202,11 +1238,15 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
       (kind === 'fruit' || kind === 'heartPickup' || kind === 'magnetPickup') &&
       fruitRef.current
     ) {
-      fruitRef.current.rotation.y = t * 2.6;
+      fruitRef.current.rotation.y = t * (fruitKind === 'rainbow' ? 4.2 : 2.6);
       fruitRef.current.position.y = 1.25 + Math.sin(t * 4.2) * 0.2;
       if (ringRef.current) {
         const s = 1 + Math.sin(t * 5.0) * 0.16;
         ringRef.current.scale.set(s, s, s);
+      }
+      if (kind === 'fruit' && fruitKind === 'rainbow' && rainbowMatRef.current) {
+        rainbowMatRef.current.color.setHSL((t * 0.7) % 1, 0.95, 0.58);
+        rainbowMatRef.current.emissive.setHSL((t * 0.7 + 0.15) % 1, 0.95, 0.5);
       }
     }
     if (kind === 'explorer') {
@@ -1645,6 +1685,33 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
     );
   }
 
+  if (kind === 'trampoline') {
+    return (
+      <group scale={[scale, scale, scale]}>
+        {/* Metallic spring base */}
+        <mesh position={[0, 0.18, 0]}>
+          <cylinderGeometry args={[1.38, 1.52, 0.32, 12]} />
+          <meshStandardMaterial color="#1e293b" metalness={0.5} roughness={0.4} flatShading />
+        </mesh>
+        {/* Glowing cyan outer rim */}
+        <mesh position={[0, 0.36, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[1.38, 0.14, 6, 16]} />
+          <meshBasicMaterial color="#22d3ee" toneMapped={false} />
+        </mesh>
+        {/* Bouncy crimson center pad */}
+        <mesh position={[0, 0.38, 0]}>
+          <cylinderGeometry args={[1.22, 1.22, 0.12, 12]} />
+          <meshStandardMaterial color="#ef4444" emissive="#dc2626" emissiveIntensity={0.6} flatShading />
+        </mesh>
+        {/* Crisp white upward chevron star */}
+        <mesh position={[0, 0.46, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.35, 0.72, 6]} />
+          <meshBasicMaterial color="#ffffff" toneMapped={false} />
+        </mesh>
+      </group>
+    );
+  }
+
   if (kind === 'jeep') {
     // Moving Safari Jeep hazard (smashable in Stampede Mode for +1,000 pts + 10 fruits!)
     return (
@@ -1949,7 +2016,133 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
     );
   }
 
-  // kind === 'fruit': high-contrast glowing magenta-berry savanna fruit!
+  // kind === 'fruit': 5 high-contrast 3D fruit varieties!
+  if (fruitKind === 'watermelon') {
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.25, 0]}>
+          {/* Dark green outer rind */}
+          <mesh castShadow rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.68, 0.68, 0.42, 10, 1, false, 0, Math.PI]} />
+            <meshStandardMaterial color="#15803d" emissive="#166534" emissiveIntensity={0.6} flatShading />
+          </mesh>
+          {/* Bright juicy red watermelon flesh */}
+          <mesh position={[0, 0.04, 0]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.56, 0.56, 0.46, 10, 1, false, 0, Math.PI]} />
+            <meshStandardMaterial color="#ef4444" emissive="#dc2626" emissiveIntensity={1.1} flatShading toneMapped={false} />
+          </mesh>
+          {/* Dark seeds */}
+          {[-0.22, 0, 0.22].map((sx) => (
+            <mesh key={sx} position={[0, 0.24, sx]}>
+              <boxGeometry args={[0.5, 0.08, 0.08]} />
+              <meshBasicMaterial color="#0f172a" />
+            </mesh>
+          ))}
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.92, 0.075, 6, 16]} />
+            <meshBasicMaterial color="#4ade80" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (fruitKind === 'banana') {
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.25, 0]}>
+          {/* Vibrant neon-gold banana arc with high-contrast dark brown ends */}
+          <mesh rotation={[0, 0, -0.45]} castShadow>
+            <torusGeometry args={[0.52, 0.19, 6, 12, Math.PI * 1.15]} />
+            <meshStandardMaterial
+              color="#facc15"
+              emissive="#f59e0b"
+              emissiveIntensity={1.25}
+              roughness={0.28}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh position={[0.42, 0.34, 0]}>
+            <boxGeometry args={[0.18, 0.18, 0.18]} />
+            <meshStandardMaterial color="#451a03" />
+          </mesh>
+          <mesh position={[-0.44, -0.22, 0]}>
+            <boxGeometry args={[0.16, 0.16, 0.16]} />
+            <meshStandardMaterial color="#451a03" />
+          </mesh>
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.9, 0.075, 6, 16]} />
+            <meshBasicMaterial color="#38bdf8" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (fruitKind === 'pineapple') {
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.25, 0]}>
+          {/* Bright tropical orange-gold pineapple body */}
+          <mesh castShadow>
+            <dodecahedronGeometry args={[0.58, 0]} />
+            <meshStandardMaterial
+              color="#f97316"
+              emissive="#ea580c"
+              emissiveIntensity={1.25}
+              roughness={0.35}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Tall spiky neon-green pineapple crown */}
+          {[0, 0.5, -0.5].map((rz, idx) => (
+            <mesh key={idx} position={[rz * 0.25, 0.72, 0]} rotation={[0, idx * 0.9, rz]}>
+              <coneGeometry args={[0.16, 0.62, 4]} />
+              <meshStandardMaterial color="#22c55e" emissive="#16a34a" emissiveIntensity={0.8} flatShading toneMapped={false} />
+            </mesh>
+          ))}
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.96, 0.08, 6, 16]} />
+            <meshBasicMaterial color="#fb923c" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  if (fruitKind === 'rainbow') {
+    return (
+      <group>
+        <group ref={fruitRef} position={[0, 1.32, 0]}>
+          <mesh castShadow>
+            <octahedronGeometry args={[0.76, 0]} />
+            <meshStandardMaterial
+              ref={rainbowMatRef}
+              color="#22d3ee"
+              emissive="#e879f9"
+              emissiveIntensity={1.8}
+              roughness={0.15}
+              metalness={0.45}
+              flatShading
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh ref={ringRef} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[1.05, 0.09, 6, 18]} />
+            <meshBasicMaterial color="#fde047" toneMapped={false} />
+          </mesh>
+          <mesh rotation={[0, Math.PI / 4, Math.PI / 2]}>
+            <torusGeometry args={[0.95, 0.06, 6, 16]} />
+            <meshBasicMaterial color="#38bdf8" toneMapped={false} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+
+  // fruitKind === 'berry': high-contrast glowing magenta-berry savanna fruit!
   return (
     <group>
       <group ref={fruitRef} position={[0, 1.25, 0]}>
@@ -1983,3 +2176,53 @@ export const ObstacleMesh = React.memo(function ObstacleMesh({
     </group>
   );
 });
+
+/** Cute ultra-lightweight 3D floating companion buddy that orbits beside the player and widens fruit pickup! */
+export function MiniCompanionPet({
+  playerPosRef,
+}: {
+  playerPosRef: React.MutableRefObject<{rhinoX: number; rhinoY: number}>;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const wingL = useRef<THREE.Mesh>(null);
+  const wingR = useRef<THREE.Mesh>(null);
+
+  useFrame(({clock}) => {
+    const t = clock.getElapsedTime();
+    if (groupRef.current) {
+      const targetX = playerPosRef.current.rhinoX + 1.58 + Math.sin(t * 2.4) * 0.22;
+      const targetY = playerPosRef.current.rhinoY + 1.95 + Math.sin(t * 5.2) * 0.24;
+      groupRef.current.position.x += (targetX - groupRef.current.position.x) * 0.16;
+      groupRef.current.position.y += (targetY - groupRef.current.position.y) * 0.16;
+      groupRef.current.position.z = -0.35 + Math.cos(t * 2.4) * 0.2;
+      groupRef.current.rotation.y = Math.sin(t * 2) * 0.2;
+    }
+    const flap = Math.sin(t * 18) * 0.65;
+    if (wingL.current) wingL.current.rotation.z = flap;
+    if (wingR.current) wingR.current.rotation.z = -flap;
+  });
+
+  return (
+    <group ref={groupRef} position={[1.6, 2.0, -0.35]}>
+      {/* Little bright cyan-gold bird body */}
+      <mesh>
+        <boxGeometry args={[0.38, 0.34, 0.44]} />
+        <meshStandardMaterial color="#38bdf8" emissive="#0284c7" emissiveIntensity={0.45} flatShading />
+      </mesh>
+      {/* Cute orange beak facing -Z */}
+      <mesh position={[0, 0.02, -0.28]} rotation={[-Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[0.1, 0.22, 4]} />
+        <meshStandardMaterial color="#fb923c" flatShading />
+      </mesh>
+      {/* Flapping wings */}
+      <mesh ref={wingL} position={[-0.26, 0.06, 0]}>
+        <boxGeometry args={[0.26, 0.07, 0.24]} />
+        <meshStandardMaterial color="#fde047" flatShading />
+      </mesh>
+      <mesh ref={wingR} position={[0.26, 0.06, 0]}>
+        <boxGeometry args={[0.26, 0.07, 0.24]} />
+        <meshStandardMaterial color="#fde047" flatShading />
+      </mesh>
+    </group>
+  );
+}

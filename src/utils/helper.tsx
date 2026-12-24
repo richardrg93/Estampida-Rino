@@ -1231,6 +1231,71 @@ class GameAudio {
       this.blip(b, b.now + i * 0.15, { type: 'sine', freq: freq * 0.5 * v, dur: 0.35, gain: 0.06 });
     });
   }
+
+  /** Hilarious synthesized cartoon fart sound for Turbo / Stampede boost! */
+  playFartTurbo(mega = true) {
+    const b = this.begin();
+    if (!b) return;
+    const {ctx, out, now} = b;
+    const dur = mega ? 0.55 : 0.32;
+    const v = this.vary(0.08);
+
+    // Raspy fluttering sawtooth bass
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime((mega ? 105 : 130) * v, now);
+    osc.frequency.exponentialRampToValueAtTime((mega ? 46 : 62) * v, now + dur);
+
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(mega ? 28 : 34, now);
+    lfoGain.gain.setValueAtTime(mega ? 26 : 20, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(mega ? 620 : 520, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + dur);
+    filter.Q.setValueAtTime(4.5, now);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(mega ? 0.34 : 0.25, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(out);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.03);
+    lfo.stop(now + dur + 0.03);
+
+    // Bubbly puff noise tail
+    this.noiseBurst(b, now + 0.02, {
+      dur: dur * 0.85,
+      gain: mega ? 0.16 : 0.11,
+      from: 420,
+      to: 95,
+    });
+    if (mega) {
+      // Comical high squeak accent at the start
+      this.blip(b, now, {type: 'triangle', freq: 210 * v, freqTo: 95 * v, dur: 0.12, gain: 0.14});
+    }
+  }
+
+  /** Snappy acrobatic whoosh for 360° mid-air flip! */
+  playFlipWhoosh() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary();
+    this.blip(b, b.now, {type: 'triangle', freq: 340 * v, freqTo: 920 * v, dur: 0.14, gain: 0.12});
+    this.blip(b, b.now + 0.09, {type: 'sine', freq: 720 * v, freqTo: 1240 * v, dur: 0.12, gain: 0.09});
+  }
 }
 
 /** Shared singleton — import and use anywhere. */

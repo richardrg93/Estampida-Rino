@@ -142,6 +142,9 @@ export interface RivalTelemetry {
   score: number;
   hearts: number;
   stampede: boolean;
+  flipping?: boolean;
+  reverse?: boolean;
+  farting?: boolean;
   ended: boolean;
   finished?: boolean;
   finishTimeSec?: number;

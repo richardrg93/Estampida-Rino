@@ -13,6 +13,7 @@ import React, {
 import * as THREE from 'three';
 import {
   AcaciaTree,
+  MiniCompanionPet,
   ObstacleMesh,
   RedCliff,
   RhinoModel,
@@ -28,6 +29,7 @@ import {approach, shapeAxis, type TouchState} from './TouchControls';
 import type {
   DayPhase,
   FloatingPopup,
+  FruitVariant,
   ObstacleKind,
   RunnerHudSnapshot,
   RunnerObstacle,
@@ -222,6 +224,9 @@ interface SceneProps {
     score: number;
     hearts: number;
     stampede: boolean;
+    flipping?: boolean;
+    reverse?: boolean;
+    farting?: boolean;
     ended: boolean;
     finished?: boolean;
     finishTimeSec?: number;
@@ -316,6 +321,8 @@ function getObstacleBounds(kind: ObstacleKind, scale = 1) {
       return {halfW: 1.48 * scale, halfH: 1.1 * scale, halfD: 0.45 * scale};
     case 'ramp':
       return {halfW: 1.28 * scale, halfH: 0.9 * scale, halfD: 1.6 * scale};
+    case 'trampoline':
+      return {halfW: 1.45 * scale, halfH: 0.48 * scale, halfD: 1.45 * scale};
     case 'fruit':
     case 'heartPickup':
     case 'magnetPickup':
@@ -591,6 +598,7 @@ function Scene({
     earR: null,
     tail: null,
     aura: null,
+    fartPuff: null,
     hornMain: null,
     hornSmall: null,
     bodyMat: null,
@@ -684,6 +692,17 @@ function Scene({
     maxHearts: getConfig('startingLives') + (activeAnimal === 'rhino' ? 1 : 0),
     shieldActive: activeAnimal === 'stego',
     finishedRace: false,
+    flipping: false,
+    flipAngle: 0,
+    flippedThisJump: false,
+    reverseActive: false,
+    reverseYaw: 0,
+    wasReversePressed: false,
+    lastReverseTap: 0,
+    fartVisualTimer: 0,
+    fartDashCooldown: 0,
+    fartDashTimer: 0,
+    fartPuffEmitTimer: 0,
     invulnTimer: 0,
     combo: 1,
     comboTimer: 0,
@@ -854,6 +873,9 @@ function Scene({
         revivedUsed: s.revivedUsed,
         shieldActive: s.shieldActive,
         finishedRace: s.finishedRace,
+        reverseActive: s.reverseActive,
+        fartDashCooldown: Math.ceil(s.fartDashCooldown),
+        canFlipNow: !s.grounded && !s.flippedThisJump,
       });
     },
     [bestScoreRef, onHudUpdate, stampedeDuration],
@@ -868,9 +890,24 @@ function Scene({
       extra?: Partial<RunnerObstacle>,
     ): RunnerObstacle => {
       const bounds = getObstacleBounds(kind, scale);
+      let fruitKind = extra?.fruitKind;
+      if (kind === 'fruit' && !fruitKind) {
+        const r = waveRngRef.current();
+        fruitKind =
+          r < 0.36
+            ? 'berry'
+            : r < 0.6
+              ? 'watermelon'
+              : r < 0.8
+                ? 'banana'
+                : r < 0.94
+                  ? 'pineapple'
+                  : 'rainbow';
+      }
       return {
         id: nextObsIdRef.current++,
         kind,
+        fruitKind,
         x,
         y: 0,
         z,
@@ -960,8 +997,16 @@ function Scene({
         const roll = rand();
         if (roll < 0.22) {
           const rampLane = Math.floor(rand() * 3);
-          added.push(makeObs('ramp', LANE_X[rampLane], zBase));
-          added.push(makeObs('fruit', LANE_X[rampLane], zBase - 7.5));
+          const useTrampoline = rand() < 0.5;
+          added.push(makeObs(useTrampoline ? 'trampoline' : 'ramp', LANE_X[rampLane], zBase));
+          if (useTrampoline) {
+            // Aerial arc of 3 fruits to grab mid-air while doing a 360° flip!
+            added.push(makeObs('fruit', LANE_X[rampLane], zBase - 6, 1, {y: 2.3}));
+            added.push(makeObs('fruit', LANE_X[rampLane], zBase - 11, 1, {y: 3.1}));
+            added.push(makeObs('fruit', LANE_X[rampLane], zBase - 16, 1, {y: 2.3}));
+          } else {
+            added.push(makeObs('fruit', LANE_X[rampLane], zBase - 7.5));
+          }
           const hazKind = rand() > 0.5 ? 'barricade' : 'mud';
           added.push(makeObs(hazKind, LANE_X[0], zBase - 11));
           added.push(makeObs(hazKind, LANE_X[1], zBase - 11));
@@ -1279,6 +1324,14 @@ function Scene({
     const stampedePressed = (kbStampede && !s.wasStampedePressed) || stampedeTapped;
     s.wasStampedePressed = kbStampede;
 
+    // Reverse / Moonwalk toggle (tap mobile 'reverse' button OR press S / ArrowDown)
+    const kbDown = Boolean(actions?.down);
+    const tapReverseCount = tState.taps.reverse ?? 0;
+    const reverseTapped = tapReverseCount > s.lastReverseTap;
+    s.lastReverseTap = tapReverseCount;
+    const reversePressed = (kbDown && !s.wasReversePressed) || reverseTapped;
+    s.wasReversePressed = kbDown;
+
     // Snappier analog & keyboard lateral steering
     const kbSteer = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
     const rawSteer = tState.stickActive
@@ -1306,12 +1359,48 @@ function Scene({
 
     const activeRun = s.countdown <= 0;
 
-    // Tick post-gauntlet surge speed boost
+    // Toggle Walking Backwards (Reversa / Moonwalk) for all animals!
+    if (activeRun && reversePressed) {
+      s.reverseActive = !s.reverseActive;
+      gameAudio.playCrispClick();
+      haptics.tap();
+      if (s.reverseActive) {
+        pushToast('↩️ ¡CAMINANDO ATRÁS! +25% PUNTOS', 'info');
+        emitWorldPopup(s.rhinoX, s.rhinoY + 2.2, 0, '↩️ ¡MOONWALK!', 'surge', 'x1.25 ESTILO');
+      } else {
+        pushToast('ADELANTE', 'info');
+      }
+    }
+    s.reverseYaw = approach(s.reverseYaw, s.reverseActive ? Math.PI : 0, 12, dt);
+
+    // Tick post-gauntlet surge & fart timers
     if (s.surgeTimer > 0 && activeRun) {
       s.surgeTimer = Math.max(0, s.surgeTimer - dt);
     }
+    if (s.fartVisualTimer > 0 && activeRun) {
+      s.fartVisualTimer = Math.max(0, s.fartVisualTimer - dt);
+      s.fartPuffEmitTimer -= dt;
+      if (s.fartPuffEmitTimer <= 0) {
+        s.fartPuffEmitTimer = 0.09;
+        spawnDust(
+          s.rhinoX + (Math.random() - 0.5) * 0.45,
+          s.rhinoY + 0.95,
+          s.reverseActive ? -1.45 : 1.55,
+          4,
+          Math.random() > 0.4 ? '#84cc16' : '#a3e635',
+          1.45,
+          1.3,
+        );
+      }
+    }
+    if (s.fartDashCooldown > 0 && activeRun) {
+      s.fartDashCooldown = Math.max(0, s.fartDashCooldown - dt);
+    }
+    if (s.fartDashTimer > 0 && activeRun) {
+      s.fartDashTimer = Math.max(0, s.fartDashTimer - dt);
+    }
 
-    // Speed progression with distance + Stampede + Gauntlet Surge boost
+    // Speed progression with distance + Stampede + Gauntlet Surge + Reverse precision slow-down
     const targetBaseSpeed = Math.min(
       getConfig('maxSpeed'),
       getConfig('baseSpeed') + s.distance * 0.024,
@@ -1320,7 +1409,9 @@ function Scene({
       ? getConfig('stampedeSpeedMult')
       : s.surgeTimer > 0
         ? getConfig('gauntletBoostMult')
-        : 1;
+        : s.reverseActive
+          ? 0.84
+          : 1;
     const speedGoal = activeRun ? targetBaseSpeed * boostMult : 0;
     s.speed = approach(s.speed, speedGoal, s.stampedeActive || s.surgeTimer > 0 ? 10 : 5, dt);
     highSpeedRef.current = THREE.MathUtils.clamp(
@@ -1329,24 +1420,43 @@ function Scene({
       1.25,
     );
 
-    const scoreMult = activeAnimal === 'lion' ? 1.2 : 1.0;
+    const scoreMult = (activeAnimal === 'lion' ? 1.2 : 1.0) * (s.reverseActive ? 1.25 : 1.0);
     const furyMult = activeAnimal === 'triceratops' ? 1.25 : 1.0;
 
-    // Activate Stampede Mode at 100% Fury!
-    if (activeRun && stampedePressed && s.fury >= 100 && !s.stampedeActive) {
-      s.stampedeActive = true;
-      s.stampedeTimer = stampedeDuration;
-      s.fury = 100;
-      s.shakeTime = 0.35;
-      s.shakeAmp = 0.44;
-      pushToast('¡ESTAMPIDA!', 'gold');
-      emitWorldPopup(s.rhinoX, 2.7, 0, '¡ESTAMPIDA!', 'gold', 'INVENCIBLE');
-      gameAudio.playPowerupChime();
-      gameAudio.playJumpLandingThud();
-      haptics.stampede();
-      onMissionEvent?.('stampede', 1);
-      spawnDust(s.rhinoX, 0.2, 0, 18, '#ffcf3d', 1.85, 1.35);
-      pushHud('');
+    // 💨 TURBO PEDO! Full 100% Fury = MEGA TURBO PEDO (Stampede) OR Quick Pedo-Dash every 7s!
+    if (activeRun && stampedePressed && !s.stampedeActive) {
+      if (s.fury >= 100) {
+        s.stampedeActive = true;
+        s.stampedeTimer = stampedeDuration;
+        s.fartVisualTimer = 2.4;
+        s.fartPuffEmitTimer = 0;
+        s.fury = 100;
+        s.shakeTime = 0.38;
+        s.shakeAmp = 0.46;
+        pushToast('💨 ¡TURBO PEDO! ¡ESTAMPIDA!', 'gold');
+        emitWorldPopup(s.rhinoX, s.rhinoY + 2.7, 0, '💨 ¡PRRRRT! TURBO', 'gold', '¡INVENCIBLE!');
+        gameAudio.playFartTurbo(true);
+        gameAudio.playPowerupChime();
+        haptics.stampede();
+        onMissionEvent?.('stampede', 1);
+        spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.6, 22, '#84cc16', 1.95, 1.55);
+        spawnDust(s.rhinoX, 0.2, 0.8, 12, '#ffcf3d', 1.85, 1.25);
+        pushHud('');
+      } else if (s.fartDashCooldown <= 0) {
+        s.fartDashCooldown = 7.0;
+        s.fartDashTimer = 1.35;
+        s.fartVisualTimer = 1.45;
+        s.fartPuffEmitTimer = 0;
+        s.surgeTimer = Math.max(s.surgeTimer, 1.35);
+        s.shakeTime = Math.max(s.shakeTime, 0.2);
+        s.shakeAmp = Math.max(s.shakeAmp, 0.28);
+        pushToast('💨 ¡PEDO TURBO!', 'gold');
+        emitWorldPopup(s.rhinoX, s.rhinoY + 2.4, 0, '💨 ¡PRRRT!', 'surge', '¡TURBO IMPULSO!');
+        gameAudio.playFartTurbo(false);
+        haptics.smash(false);
+        spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.5, 16, '#84cc16', 1.75, 1.35);
+        pushHud('');
+      }
     }
 
     if (s.magnetTimer > 0 && activeRun) {
@@ -1405,10 +1515,37 @@ function Scene({
       s.grounded = false;
       s.coyoteTimer = 0;
       s.jumpBuffer = 0;
+      s.flippedThisJump = false;
+      s.flipping = false;
+      s.flipAngle = 0;
       s.squashY = 1.26;
       gameAudio.playRetroJump();
       haptics.tap();
       spawnDust(s.rhinoX, 0.05, 0.4, 12, '#e3b87e', 1.25, 1.1);
+    } else if (jumpPressed && activeRun && !s.grounded && !s.flippedThisJump && s.rhinoY > 0.35) {
+      // 🤸 360° Mid-Air Acrobatic Flip (Voltereta!) for ALL animals!
+      s.flippedThisJump = true;
+      s.flipping = true;
+      s.flipAngle = 0;
+      s.jumpBuffer = 0;
+      s.rhinoVy = Math.max(s.rhinoVy, 9.8);
+      const flipPts = Math.round(250 * scoreMult);
+      s.scoreFloat += flipPts;
+      if (!s.stampedeActive) {
+        s.fury = Math.min(100, s.fury + Math.round(12 * furyMult));
+      }
+      gameAudio.playFlipWhoosh();
+      haptics.tap();
+      spawnDust(s.rhinoX, s.rhinoY + 0.7, 0, 12, '#38bdf8', 1.4, 1.05);
+      emitWorldPopup(s.rhinoX, s.rhinoY + 2.3, 0, '🤸 ¡VOLTERETA!', 'surge', `+${flipPts} PTS`);
+    }
+
+    if (s.flipping) {
+      s.flipAngle += dt * 13.5;
+      if (s.flipAngle >= Math.PI * 2) {
+        s.flipping = false;
+        s.flipAngle = 0;
+      }
     }
 
     // Vertical gravity & heavy dust cloud jump landing!
@@ -1454,6 +1591,9 @@ function Scene({
       }
       s.rhinoVy = 0;
       s.grounded = true;
+      s.flippedThisJump = false;
+      s.flipping = false;
+      s.flipAngle = 0;
     } else {
       s.grounded = false;
     }
@@ -1531,9 +1671,9 @@ function Scene({
       if (g) g.position.z = chunkZRef.current[i];
     }
 
-    // Heavy stomping stride & hoof dust puffs
+    // Heavy stomping stride & hoof dust puffs (reverses leg swing in Moonwalk mode!)
     if (activeRun && s.grounded) {
-      s.stridePhase += dt * (8 + s.speed * 0.3);
+      s.stridePhase += (s.reverseActive ? -1 : 1) * dt * (8 + s.speed * 0.3);
       const stompHalf = Math.floor(s.stridePhase / Math.PI);
       if (stompHalf !== s.lastStompHalf) {
         s.lastStompHalf = stompHalf;
@@ -1665,26 +1805,76 @@ function Scene({
             emitWorldPopup(obs.x, 2.2, obs.z, '¡VOLANDO! +2 🍊', 'gold', `+${pts}`);
           }
         } else if (obs.kind === 'fruit') {
-          // Generous golden fruit pickup hitbox
-          const hitX = dx < obs.halfW * 1.34 * assistBonus + 0.88;
-          const hitZ = dz < obs.halfD * 1.34 * assistBonus + 1.05;
-          const hitY = s.rhinoY < 3.1;
+          // Generous 3D fruit pickup hitbox (+ MiniCompanionPet wider reach!)
+          const hitX = dx < obs.halfW * 1.34 * assistBonus + 1.28;
+          const hitZ = dz < obs.halfD * 1.34 * assistBonus + 1.1;
+          const hitY = Math.abs(s.rhinoY + 1.05 - (obs.y + 1.25)) < 2.15;
           if (hitX && hitZ && hitY) {
             obs.smashed = true;
             listChanged = true;
-            const bonus = Math.round(150 * s.combo * scoreMult);
+            const fk: FruitVariant = obs.fruitKind ?? 'berry';
+            const fruitVal =
+              fk === 'rainbow' ? 10 : fk === 'pineapple' ? 5 : fk === 'watermelon' ? 3 : fk === 'banana' ? 2 : 1;
+            const baseScore =
+              fk === 'rainbow' ? 600 : fk === 'pineapple' ? 350 : fk === 'watermelon' ? 260 : fk === 'banana' ? 200 : 150;
+            const bonus = Math.round(baseScore * s.combo * scoreMult);
             s.scoreFloat += bonus;
-            s.runFruits += 1;
-            onEarnFruits(1);
-            onMissionEvent?.('fruits', 1);
-            const furyAdd = Math.round(fruitFuryGain * furyMult);
+            s.runFruits += fruitVal;
+            onEarnFruits(fruitVal);
+            onMissionEvent?.('fruits', fruitVal);
+            const rawFury =
+              fk === 'pineapple'
+                ? Math.max(32, fruitFuryGain * 1.6)
+                : fk === 'watermelon'
+                  ? Math.max(15, fruitFuryGain)
+                  : fruitFuryGain;
+            const furyAdd = Math.round(rawFury * furyMult);
             s.fury = Math.min(100, s.fury + furyAdd);
             s.comboTimer = getConfig('comboWindow');
-            spawnDust(obs.x, 1.2, obs.z, 12, '#f0abfc', 1.3, 1.1);
-            spawnDebris(obs.x, 1.1, obs.z, 'fruit', 9, 0.78);
+
+            if (fk === 'banana') {
+              s.surgeTimer = Math.max(s.surgeTimer, 1.6);
+              spawnDust(obs.x, obs.y + 1.2, obs.z, 14, '#facc15', 1.4, 1.15);
+              emitWorldPopup(obs.x, obs.y + 2.1, obs.z, '🍌 +2 ¡TURBO!', 'gold', `+${bonus}`);
+            } else if (fk === 'watermelon') {
+              spawnDust(obs.x, obs.y + 1.2, obs.z, 14, '#ef4444', 1.35, 1.15);
+              emitWorldPopup(obs.x, obs.y + 2.1, obs.z, '🍉 +3 SANDÍA', 'gold', `+${bonus}`);
+            } else if (fk === 'pineapple') {
+              spawnDust(obs.x, obs.y + 1.2, obs.z, 16, '#fb923c', 1.45, 1.2);
+              emitWorldPopup(obs.x, obs.y + 2.1, obs.z, '🍍 +5 ANANÁ', 'gold', `+${furyAdd}% FURIA`);
+            } else if (fk === 'rainbow') {
+              s.shieldActive = true;
+              s.invulnTimer = Math.max(s.invulnTimer, 2.2);
+              spawnDust(obs.x, obs.y + 1.2, obs.z, 22, '#38bdf8', 1.65, 1.35);
+              pushToast('🌟 ¡FRUTA ARCOÍRIS! +10 🍊 + ESCUDO', 'gold');
+              emitWorldPopup(obs.x, obs.y + 2.3, obs.z, '🌟 +10 ¡ARCOÍRIS!', 'surge', '¡ESCUDO GRATIS!');
+              gameAudio.playPowerupChime();
+            } else {
+              spawnDust(obs.x, obs.y + 1.2, obs.z, 12, '#f0abfc', 1.3, 1.1);
+              emitWorldPopup(obs.x, obs.y + 2.0, obs.z, `+${bonus}`, 'gold', `+${furyAdd}% FURIA`);
+            }
+            spawnDebris(obs.x, obs.y + 1.1, obs.z, 'fruit', 9, 0.78);
             gameAudio.playCoinPickup();
             haptics.pickup();
-            emitWorldPopup(obs.x, 2.0, obs.z, `+${bonus}`, 'gold', `+${furyAdd}% FURIA`);
+          }
+        } else if (obs.kind === 'trampoline') {
+          const hitX = dx < obs.halfW + 0.72;
+          const hitZ = dz < obs.halfD + 0.62;
+          if (!obs.hitPlayer && hitX && hitZ && s.rhinoY < 1.15 && s.rhinoVy <= 2) {
+            obs.hitPlayer = true;
+            s.rhinoVy = 20.5;
+            s.grounded = false;
+            s.coyoteTimer = 0;
+            s.flippedThisJump = false;
+            s.squashY = 1.36;
+            const trampPts = Math.round(120 * s.combo * scoreMult);
+            s.scoreFloat += trampPts;
+            s.shakeTime = Math.max(s.shakeTime, 0.16);
+            s.shakeAmp = Math.max(s.shakeAmp, 0.18);
+            spawnDust(obs.x, 0.4, obs.z, 16, '#22d3ee', 1.6, 1.3);
+            gameAudio.playFlipWhoosh();
+            haptics.tap();
+            emitWorldPopup(obs.x, 2.4, obs.z, '🦘 ¡TRAMPOLÍN!', 'surge', '¡HAZ VOLTERETA!');
           }
         } else if (obs.kind === 'heartPickup') {
           const hitX = dx < obs.halfW * 1.38 * assistBonus + 0.92;
@@ -2075,6 +2265,9 @@ function Scene({
         score: Math.floor(s.scoreFloat),
         hearts: s.hearts,
         stampede: s.stampedeActive,
+        flipping: s.flipping,
+        reverse: s.reverseActive,
+        farting: s.fartVisualTimer > 0,
         ended: false,
       });
     }
@@ -2216,14 +2409,34 @@ function Scene({
 
     const mMesh = moteMeshRef.current;
     if (mMesh) {
+      const worldId = activeWorld.id;
       for (let i = 0; i < MOTE_MAX; i++) {
         const m = motes[i];
         m.z += Math.max(2, moteSpeed * 0.35) * dt;
         if (m.z > 12) m.z = -82;
-        const bob = Math.sin(m.phase + m.z * 0.14) * 0.28;
-        _dummy.position.set(m.x, m.y + bob, m.z);
+        if (worldId === 'snow') {
+          m.y -= 2.3 * dt;
+          if (m.y < 0.3) m.y = 7.5;
+        } else if (worldId === 'jungle') {
+          m.y -= 9.5 * dt;
+          if (m.y < 0.3) m.y = 8.2;
+        } else if (worldId === 'volcano') {
+          m.y += 2.6 * dt;
+          if (m.y > 7.8) m.y = 0.4;
+        }
+        const bob =
+          worldId === 'snow'
+            ? Math.sin(m.phase + m.z * 0.2) * 0.35
+            : worldId === 'jungle'
+              ? 0
+              : Math.sin(m.phase + m.z * 0.14) * 0.28;
+        _dummy.position.set(m.x + (worldId === 'snow' ? bob : 0), m.y + (worldId === 'snow' ? 0 : bob), m.z);
         _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(m.scale, m.scale, m.scale);
+        if (worldId === 'jungle') {
+          _dummy.scale.set(m.scale * 0.45, m.scale * 4.5, m.scale * 0.45);
+        } else {
+          _dummy.scale.set(m.scale, m.scale, m.scale);
+        }
         _dummy.updateMatrix();
         mMesh.setMatrixAt(i, _dummy.matrix);
       }
@@ -2433,6 +2646,7 @@ function Scene({
           position={[obs.x, obs.y, obs.z]}>
           <ObstacleMesh
             kind={obs.kind}
+            fruitKind={obs.fruitKind}
             world={activeWorld}
             scale={obs.scale}
             innerRotY={obs.rotY}
@@ -2471,6 +2685,9 @@ function Scene({
 
       {/* Player low-poly Hero (Rhino / Wolf / T-Rex / Triceratops / Stegosaurus / Lion) */}
       <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
+
+      {/* Cute floating 3D Mini-Companion Pet widening fruit pickup! */}
+      <MiniCompanionPet playerPosRef={simRef} />
 
       {/* Live Multiplayer Rival 3D Animals racing alongside on the exact same seeded track! */}
       {rivalsRef &&
@@ -2556,10 +2773,11 @@ function RivalRhinoSlot({
     bodyMat: null,
     darkMat: null,
     aura: null,
+    fartPuff: null,
     light: null,
   });
   const markerRef = useRef<THREE.Mesh>(null);
-  const smoothPos = useRef({x: 0, y: 0, z: -4});
+  const smoothPos = useRef({x: 0, y: 0, z: -4, yaw: 0, flip: 0});
 
   useFrame(({clock}, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -2582,15 +2800,32 @@ function RivalRhinoSlot({
     smoothPos.current.x = approach(smoothPos.current.x, data.x, 12, dt);
     smoothPos.current.y = approach(smoothPos.current.y, data.y, 14, dt);
     smoothPos.current.z = approach(smoothPos.current.z, targetZ, 10, dt);
+    smoothPos.current.yaw = approach(smoothPos.current.yaw, data.reverse ? Math.PI : 0, 12, dt);
+    if (data.flipping) {
+      smoothPos.current.flip += dt * 13.5;
+    } else {
+      smoothPos.current.flip = approach(smoothPos.current.flip, 0, 14, dt);
+    }
 
     const t = clock.getElapsedTime();
     r.root.position.set(smoothPos.current.x, smoothPos.current.y, smoothPos.current.z);
-    const sw = Math.sin(t * 14) * 0.65;
+    if (r.body) {
+      r.body.rotation.y = smoothPos.current.yaw;
+      r.body.rotation.x = smoothPos.current.flip;
+    }
+    const sw = Math.sin(t * (data.reverse ? -14 : 14)) * 0.65;
     if (r.legFL) r.legFL.rotation.x = sw;
     if (r.legBR) r.legBR.rotation.x = sw;
     if (r.legFR) r.legFR.rotation.x = -sw;
     if (r.legBL) r.legBL.rotation.x = -sw;
     if (r.aura) r.aura.visible = data.stampede;
+    if (r.fartPuff) {
+      r.fartPuff.visible = Boolean(data.farting);
+      if (data.farting) {
+        const sc = 0.9 + Math.sin(t * 22) * 0.25;
+        r.fartPuff.scale.set(sc, sc, sc);
+      }
+    }
 
     if (markerRef.current) {
       markerRef.current.position.set(
@@ -2644,6 +2879,10 @@ function updateRhinoVisuals(
     surgeTimer: number;
     grounded: boolean;
     rhinoVy: number;
+    flipping: boolean;
+    flipAngle: number;
+    reverseYaw: number;
+    fartVisualTimer: number;
   },
   tClock: number,
   steerSmoothed: number,
@@ -2662,11 +2901,13 @@ function updateRhinoVisuals(
     const invSqrt = 1 / Math.sqrt(Math.max(0.5, s.squashY));
     r.body.scale.set(invSqrt, s.squashY, invSqrt);
     r.body.rotation.z = -steerSmoothed * 0.19;
-    r.body.rotation.y = -steerSmoothed * 0.21;
+    r.body.rotation.y = s.reverseYaw - steerSmoothed * 0.21;
     const bob = s.grounded ? Math.abs(Math.sin(s.stridePhase)) * (activeRun ? 0.12 : 0.05) : 0;
     r.body.position.y = bob;
     const airPitch = !s.grounded ? THREE.MathUtils.clamp(s.rhinoVy * 0.02, -0.25, 0.28) : 0;
-    r.body.rotation.x = airPitch + (s.stampedeActive ? -0.1 : s.surgeTimer > 0 ? -0.05 : 0);
+    r.body.rotation.x =
+      (s.flipping ? -s.flipAngle : airPitch) +
+      (s.stampedeActive ? -0.1 : s.surgeTimer > 0 ? -0.05 : 0);
   }
 
   if (r.head) {
@@ -2722,6 +2963,15 @@ function updateRhinoVisuals(
       r.aura.rotation.x = tClock * 2.2;
       const pulse = 1 + Math.sin(tClock * 16) * 0.08;
       r.aura.scale.set(pulse, pulse, pulse * 1.15);
+    }
+  }
+  if (r.fartPuff) {
+    const showFart = s.fartVisualTimer > 0;
+    r.fartPuff.visible = showFart;
+    if (showFart) {
+      const fPulse = 0.85 + Math.sin(tClock * 24) * 0.28;
+      r.fartPuff.scale.set(fPulse, fPulse, fPulse * 1.2);
+      r.fartPuff.rotation.z = tClock * 5;
     }
   }
   if (r.light) {
@@ -2870,6 +3120,9 @@ export function Game({
     score: number;
     hearts: number;
     stampede: boolean;
+    flipping?: boolean;
+    reverse?: boolean;
+    farting?: boolean;
     ended: boolean;
     finished?: boolean;
     finishTimeSec?: number;
