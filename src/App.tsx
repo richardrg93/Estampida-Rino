@@ -26,6 +26,7 @@ import {
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {getConfig, THEME} from './constants';
 import {Game} from './Game';
+import {GameCartoon2D} from './GameCartoon2D';
 import {
   LeaderboardModal,
   MissionsModal,
@@ -280,6 +281,15 @@ export default function App() {
       return 'high';
     } catch {
       return 'low';
+    }
+  });
+  const [visualStyle, setVisualStyle] = useState<'2d' | '3d'>(() => {
+    try {
+      const saved = localStorage.getItem('rhino_stampede_visual_style');
+      if (saved === '2d' || saved === '3d') return saved;
+      return '2d';
+    } catch {
+      return '2d';
     }
   });
   const assistOnRef = useRef(assistOn);
@@ -1099,6 +1109,19 @@ export default function App() {
     gameAudio.playCrispClick();
   }, []);
 
+  const handleToggleVisualStyle = useCallback(() => {
+    setVisualStyle((prev) => {
+      const next = prev === '2d' ? '3d' : '2d';
+      try {
+        localStorage.setItem('rhino_stampede_visual_style', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    gameAudio.playCrispClick();
+  }, []);
+
   const handleToggleQuality = useCallback(() => {
     setGraphicsQuality((prev) => {
       const next = prev === 'ultra' ? 'low' : prev === 'low' ? 'high' : 'ultra';
@@ -1469,50 +1492,95 @@ export default function App() {
         </header>
       )}
 
-      {/* Main 3D Canvas Viewport */}
+      {/* Main Viewport (switches cleanly between 2D Cartoon & 3D Low-Poly with 1 tap!) */}
       <div className="flex-1 w-full min-h-0 relative overflow-hidden">
-        <Game
-          key={gameKey}
-          gameState={gameState}
-          setGameState={setGameState}
-          gameStateRef={gameStateRef}
-          externalInputRef={sharedInputRef}
-          touchRef={touchRef}
-          isPausedOverlay={
-            isGameMenuOpen ||
-            isHowToPlayOpen ||
-            isShopOpen ||
-            isMultiplayerOpen ||
-            isLeaderboardOpen ||
-            isMissionsOpen
-          }
-          assistOnRef={assistOnRef}
-          bestScoreRef={bestScoreRef}
-          graphicsQuality={graphicsQuality}
-          activeAnimal={progress.equippedAnimal}
-          activeSkin={activeSkin}
-          activeWorld={activeWorld}
-          trackSeed={trackSeed}
-          raceGoalMeters={activeRaceGoal}
-          arcadeMode={isArcadeMode && !isLiveRace}
-          onArcadeWorldAdvance={handleArcadeWorldAdvance}
-          onArcadeVictory={handleArcadeVictory}
-          rivalsRef={isLiveRace ? rivalsMapRef : undefined}
-          rivalRoster={rivalRoster}
-          lightningSlowTrigger={lightningSlowTrigger}
-          onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
-          onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
-          onMissionEvent={handleMissionEvent}
-          stampedeDuration={stampedeDuration}
-          magnetDuration={magnetDuration}
-          fruitFuryGain={fruitFuryGain}
-          reviveTrigger={reviveTrigger}
-          onEarnFruits={handleEarnFruits}
-          onHudUpdate={setHud}
-          onSpawnPopup={handleSpawnPopup}
-          onTogglePause={handleTogglePause}
-          onToggleSfxMute={handleToggleSfx}
-        />
+        {visualStyle === '2d' ? (
+          <GameCartoon2D
+            key={`2d-${gameKey}`}
+            gameState={gameState}
+            setGameState={setGameState}
+            gameStateRef={gameStateRef}
+            externalInputRef={sharedInputRef}
+            touchRef={touchRef}
+            isPausedOverlay={
+              isGameMenuOpen ||
+              isHowToPlayOpen ||
+              isShopOpen ||
+              isMultiplayerOpen ||
+              isLeaderboardOpen ||
+              isMissionsOpen
+            }
+            assistOnRef={assistOnRef}
+            bestScoreRef={bestScoreRef}
+            graphicsQuality={graphicsQuality}
+            activeAnimal={progress.equippedAnimal}
+            activeSkin={activeSkin}
+            activeWorld={activeWorld}
+            trackSeed={trackSeed}
+            raceGoalMeters={activeRaceGoal}
+            arcadeMode={isArcadeMode && !isLiveRace}
+            onArcadeWorldAdvance={handleArcadeWorldAdvance}
+            onArcadeVictory={handleArcadeVictory}
+            rivalsRef={isLiveRace ? rivalsMapRef : undefined}
+            rivalRoster={rivalRoster}
+            lightningSlowTrigger={lightningSlowTrigger}
+            onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
+            onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
+            onMissionEvent={handleMissionEvent}
+            stampedeDuration={stampedeDuration}
+            magnetDuration={magnetDuration}
+            fruitFuryGain={fruitFuryGain}
+            reviveTrigger={reviveTrigger}
+            onEarnFruits={handleEarnFruits}
+            onHudUpdate={setHud}
+            onSpawnPopup={handleSpawnPopup}
+            onTogglePause={handleTogglePause}
+            onToggleSfxMute={handleToggleSfx}
+          />
+        ) : (
+          <Game
+            key={`3d-${gameKey}`}
+            gameState={gameState}
+            setGameState={setGameState}
+            gameStateRef={gameStateRef}
+            externalInputRef={sharedInputRef}
+            touchRef={touchRef}
+            isPausedOverlay={
+              isGameMenuOpen ||
+              isHowToPlayOpen ||
+              isShopOpen ||
+              isMultiplayerOpen ||
+              isLeaderboardOpen ||
+              isMissionsOpen
+            }
+            assistOnRef={assistOnRef}
+            bestScoreRef={bestScoreRef}
+            graphicsQuality={graphicsQuality}
+            activeAnimal={progress.equippedAnimal}
+            activeSkin={activeSkin}
+            activeWorld={activeWorld}
+            trackSeed={trackSeed}
+            raceGoalMeters={activeRaceGoal}
+            arcadeMode={isArcadeMode && !isLiveRace}
+            onArcadeWorldAdvance={handleArcadeWorldAdvance}
+            onArcadeVictory={handleArcadeVictory}
+            rivalsRef={isLiveRace ? rivalsMapRef : undefined}
+            rivalRoster={rivalRoster}
+            lightningSlowTrigger={lightningSlowTrigger}
+            onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
+            onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
+            onMissionEvent={handleMissionEvent}
+            stampedeDuration={stampedeDuration}
+            magnetDuration={magnetDuration}
+            fruitFuryGain={fruitFuryGain}
+            reviveTrigger={reviveTrigger}
+            onEarnFruits={handleEarnFruits}
+            onHudUpdate={setHud}
+            onSpawnPopup={handleSpawnPopup}
+            onTogglePause={handleTogglePause}
+            onToggleSfxMute={handleToggleSfx}
+          />
+        )}
 
         {/* Spatial Floating Impact Popups (+100 / x3 SMASH! / SPEED BOOST!) */}
         {gameState.status === 'PLAYING' &&
@@ -1849,7 +1917,7 @@ export default function App() {
           </div>
         )}
 
-      {/* START Screen Title Overlay */}
+      {/* CLEAN, MODERN START SCREEN (lets you see the live animated world & character!) */}
       {gameState.status === 'START' &&
         !autoStartPending &&
         !isHowToPlayOpen &&
@@ -1857,201 +1925,174 @@ export default function App() {
         !isMultiplayerOpen &&
         !isLeaderboardOpen &&
         !isMissionsOpen && (
-        <MenuOverlay
-          tone="neutral"
-          zIndex={40}
-          backdropClassName="bg-black/35">
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#331a0d]/95 border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <div className="flex flex-col items-center gap-1">
-              <h1
-                className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300 text-center tracking-wide drop-shadow"
-                style={{fontFamily: THEME.fontDisplay}}>
-                {getConfig('title')}
-              </h1>
-              <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-extrabold">
-                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-yellow-400/60 text-yellow-200 tabular-nums">
+        <div
+          role="dialog"
+          aria-label="Menú principal"
+          className="absolute inset-0 z-40 flex flex-col justify-between p-4 sm:p-6 pointer-events-none"
+          style={{
+            paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))',
+            paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+          }}>
+          {/* Top Floating Status & 1-Tap 2D/3D Style Toggle */}
+          <div className="w-full max-w-md mx-auto flex flex-col items-center gap-2 pointer-events-auto">
+            <div className="w-full flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="px-3 py-1 rounded-full bg-[#2b150a]/85 border border-yellow-400/70 text-yellow-200 text-xs font-black tabular-nums shadow">
                   🍊 {progress.fruits}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setShopTab('animals');
+                    setIsShopOpen(true);
+                  }}
+                  className="px-3 py-1 rounded-full bg-[#2b150a]/85 hover:bg-[#472512] border border-amber-400/70 text-amber-100 text-xs font-black shadow cursor-pointer">
                   {activeAnimalDef.emoji} {activeAnimalDef.name}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#4a2512] border border-amber-500/50 text-amber-200">
-                  {activeWorld.emoji} {activeWorld.name}
-                </span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleVisualStyle}
+                  className="px-3 py-1 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-white text-xs font-black shadow-lg cursor-pointer">
+                  {visualStyle === '2d' ? '🎨 2D' : '🧊 3D'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cómo jugar"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsHowToPlayOpen(true);
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#2b150a]/85 hover:bg-[#472512] border border-amber-400/70 text-amber-200 flex items-center justify-center shadow cursor-pointer">
+                  <Info size={16} />
+                </button>
               </div>
             </div>
 
-            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
-              <div className="w-full grid grid-cols-2 gap-2">
+            <h1
+              className="text-4xl sm:text-5xl leading-tight font-bold text-amber-300 text-center tracking-wide mt-1"
+              style={{
+                fontFamily: THEME.fontDisplay,
+                textShadow: '0 4px 0 #2b150a, 0 8px 20px rgba(0,0,0,0.65)',
+              }}>
+              {getConfig('title')}
+            </h1>
+          </div>
+
+          {/* Clean Bottom Action Dock (Zero Clutter!) */}
+          <div className="w-full max-w-md mx-auto flex flex-col gap-2.5 bg-[#2b150a]/90 border-2 border-amber-400/85 rounded-3xl p-4 shadow-2xl pointer-events-auto">
+            {updateInfo?.hasUpdate && (
+              <div className="w-full rounded-2xl bg-emerald-950/90 border border-emerald-400/70 p-2.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-emerald-200">
+                  Nueva versión v{updateInfo.latestVersion}
+                </span>
                 <button
                   type="button"
-                  onClick={handleStartArcade}
-                  autoFocus
-                  data-testid="start-button"
-                  className="w-full min-h-[50px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-[#2e180c] text-sm sm:text-base font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-100 shadow-lg cursor-pointer"
-                  style={{fontFamily: THEME.fontDisplay}}>
-                  <span className="flex items-center gap-1.5">
-                    <Play size={17} fill="#2e180c" />
-                    ARCADE
-                  </span>
-                  <span className="text-[10px] font-extrabold text-[#4a2512]">
-                    {bestArcadeStage >= 5
-                      ? '🏆 5/5 Completado'
-                      : bestArcadeStage > 0
-                        ? `Sabana→Neón (${bestArcadeStage}/5)`
-                        : 'Sabana 800m → Portales'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStartEndless}
-                  className="w-full min-h-[50px] px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-[0.98] text-slate-950 text-sm sm:text-base font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-emerald-100 shadow-lg cursor-pointer"
-                  style={{fontFamily: THEME.fontDisplay}}>
-                  <span>♾️ INFINITO</span>
-                  <span className="text-[10px] font-extrabold text-emerald-950">
-                    {activeWorld.emoji} {activeWorld.name}
-                  </span>
-                </button>
-              </div>
-              <div className="w-full grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsShopOpen(true);
-                  }}
-                  className="relative w-full min-h-[46px] px-3 py-2 rounded-xl bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-600 hover:to-orange-600 text-amber-50 text-sm font-black flex items-center justify-center gap-1.5 border border-amber-300/70 cursor-pointer">
-                  <ShoppingBag size={17} />
-                  Tienda
-                  {canAffordAnything && (
-                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#331a0d] animate-pulse" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsMissionsOpen(true);
-                  }}
-                  className="relative w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-sm font-black flex items-center justify-center gap-1.5 border border-amber-400/70 cursor-pointer">
-                  {dailyChestReady ? <Gift size={17} className="text-emerald-300" /> : <Target size={17} />}
-                  {dailyChestReady ? 'Cofre / Misiones' : 'Misiones'}
-                  {dailyChestReady && (
-                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#331a0d] animate-ping" />
-                  )}
+                  disabled={
+                    downloadStatus.status === 'downloading' ||
+                    downloadStatus.status === 'reloading'
+                  }
+                  onClick={() => handleInstallUpdate()}
+                  className="px-3 py-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0">
+                  <Download size={13} />
+                  {downloadStatus.status === 'downloading'
+                    ? `${downloadStatus.progress}%`
+                    : 'Actualizar'}
                 </button>
               </div>
-              <div className="w-full grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsMultiplayerOpen(true);
-                  }}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-cyan-600/85 hover:bg-cyan-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 border border-cyan-300/70 cursor-pointer">
-                  <Users size={16} />
-                  Salas Públicas
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenLeaderboard}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-fuchsia-700/85 hover:bg-fuchsia-600 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 border border-fuchsia-300/70 cursor-pointer">
-                  <Trophy size={16} />
-                  Ranking / Diario
-                </button>
-              </div>
+            )}
+
+            {/* Primary Hero Play Button */}
+            <button
+              type="button"
+              onClick={handleStartArcade}
+              autoFocus
+              data-testid="start-button"
+              className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:brightness-105 active:scale-[0.98] text-[#2e180c] text-xl font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-100 shadow-xl cursor-pointer"
+              style={{fontFamily: THEME.fontDisplay}}>
+              <span className="flex items-center gap-2">
+                <Play size={22} fill="#2e180c" />
+                JUGAR ARCADE
+              </span>
+              <span className="text-[10px] font-extrabold text-[#4a2512]">
+                {bestArcadeStage >= 5 ? '🏆 5/5 Mundos Completados' : 'Sabana 800m → 5 Mundos'}
+              </span>
+            </button>
+
+            {/* 2 Clear Secondary Modes */}
+            <div className="w-full grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleStartEndless}
+                className="min-h-[46px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-emerald-100 cursor-pointer">
+                <span>♾️</span>
+                <span>Infinito</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
-                  setIsHowToPlayOpen(true);
+                  setIsMultiplayerOpen(true);
                 }}
-                className="w-full py-1.5 rounded-xl bg-[#3f2010] hover:bg-[#542b15] text-amber-200 text-xs font-extrabold flex items-center justify-center gap-1.5 border border-amber-600/40 cursor-pointer">
-                <Info size={14} />
-                Cómo jugar · Habilidad: {activeAnimalDef.perk}
+                className="min-h-[46px] px-3 py-2 rounded-2xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-cyan-100 cursor-pointer">
+                <Users size={16} />
+                <span>Multijugador</span>
               </button>
             </div>
 
-            {/* Compact Color Legend & Dual-Input Hint (hidden on ultra-short landscape) */}
-            <div className="w-full grid grid-cols-2 gap-2 text-[11px] font-bold [@media(max-height:450px)]:hidden">
-              <div className="rounded-lg bg-teal-950/75 border border-teal-400/60 p-2 text-teal-100 text-center">
-                <div className="text-teal-300 font-black">ROMPER / EMBESTIR</div>
-                <div>Cajas · Carpas · Exploradores</div>
-              </div>
-              <div className="rounded-lg bg-zinc-900/75 border border-red-400/50 p-2 text-red-100 text-center">
-                <div className="text-red-300 font-black">OSCUROS = ESQUIVAR</div>
-                <div>Rocas · Lodo · Púas</div>
-              </div>
-            </div>
-
-            <div className="w-full flex items-center justify-center gap-2 [@media(max-height:450px)]:hidden">
+            {/* 3 Clean Bottom Navigation Buttons */}
+            <div className="w-full grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={handleToggleQuality}
-                className="px-3 py-1 rounded-full bg-[#472512] hover:bg-[#5c3018] border border-amber-500/50 text-amber-200 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer">
-                <Sparkles size={13} className="text-amber-300" />
-                Gráficos: {qualityLabel}
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsShopOpen(true);
+                }}
+                className="relative min-h-[46px] px-2 py-2 rounded-2xl bg-[#472512] hover:bg-[#5c3018] text-amber-100 text-xs font-black flex flex-col items-center justify-center gap-0.5 border border-amber-500/60 cursor-pointer">
+                <ShoppingBag size={16} className="text-amber-300" />
+                <span>Tienda</span>
+                {canAffordAnything && (
+                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#2b150a]" />
+                )}
               </button>
               <button
                 type="button"
-                onClick={handleToggleHaptics}
-                className="px-3 py-1 rounded-full bg-[#472512] hover:bg-[#5c3018] border border-amber-500/50 text-amber-200 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer">
-                <Vibrate size={13} className="text-amber-300" />
-                Vibración: {hapticsOn ? 'Sí' : 'No'}
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsMissionsOpen(true);
+                }}
+                className="relative min-h-[46px] px-2 py-2 rounded-2xl bg-[#472512] hover:bg-[#5c3018] text-amber-100 text-xs font-black flex flex-col items-center justify-center gap-0.5 border border-amber-500/60 cursor-pointer">
+                {dailyChestReady ? (
+                  <Gift size={16} className="text-emerald-300" />
+                ) : (
+                  <Target size={16} className="text-amber-300" />
+                )}
+                <span>Misiones</span>
+                {dailyChestReady && (
+                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#2b150a] animate-ping" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenLeaderboard}
+                className="min-h-[46px] px-2 py-2 rounded-2xl bg-[#472512] hover:bg-[#5c3018] text-amber-100 text-xs font-black flex flex-col items-center justify-center gap-0.5 border border-amber-500/60 cursor-pointer">
+                <Trophy size={16} className="text-fuchsia-300" />
+                <span>Ranking</span>
               </button>
             </div>
 
-            {/* In-app Update Banner (appears automatically when a newer GitHub Release exists) */}
-            {updateInfo?.hasUpdate && (
-              <div className="w-full rounded-xl bg-emerald-950/90 border border-emerald-400/70 p-2.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-emerald-200">
-                    Nueva versión v{updateInfo.latestVersion} disponible
-                  </span>
-                  <button
-                    type="button"
-                    disabled={
-                      downloadStatus.status === 'downloading' ||
-                      downloadStatus.status === 'reloading'
-                    }
-                    onClick={() => handleInstallUpdate()}
-                    className="px-3 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0">
-                    <Download size={13} />
-                    {downloadStatus.status === 'downloading'
-                      ? `${downloadStatus.progress}%`
-                      : downloadStatus.status === 'reloading'
-                        ? 'Reiniciando...'
-                        : 'Actualizar'}
-                  </button>
-                </div>
-                {downloadStatus.status === 'downloading' && (
-                  <div className="w-full h-1.5 rounded-full bg-emerald-900 overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-300 transition-all duration-100"
-                      style={{width: `${Math.max(5, downloadStatus.progress)}%`}}
-                    />
-                  </div>
-                )}
-                {downloadStatus.message && downloadStatus.status !== 'idle' && (
-                  <div className="text-[11px] font-bold text-emerald-100/90">
-                    {downloadStatus.message}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="text-[11px] text-amber-200/80 text-center font-bold [@media(max-height:450px)]:hidden">
-              {isMobile
-                ? 'Arrastra a la izquierda para girar · Botones Saltar y Estampida a la derecha'
-                : 'A/D o Flechas girar · Espacio/↑ saltar · Shift/E Estampida · M silenciar'}
-              <span className="block text-[10px] text-amber-300/60 mt-0.5">
-                {installedVer.isNative
-                  ? `v${installedVer.name}`
-                  : 'Web / iPhone · Actualización automática'}
-              </span>
+            <div className="text-[10px] text-amber-300/65 text-center font-bold">
+              {installedVer.isNative
+                ? `v${installedVer.name}`
+                : isMobile
+                  ? 'Web / iPhone · Actualización automática'
+                  : 'Web · Actualización automática'}{' '}
+              · {visualStyle === '2d' ? '🎨 Dibujo 2D' : '🧊 3D'}
             </div>
           </div>
-        </MenuOverlay>
+        </div>
       )}
 
       {/* Pause / Game Menu Overlay */}
@@ -2110,6 +2151,12 @@ export default function App() {
                 className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
                 {musicMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
                 Música: {musicMuted ? 'No' : 'Sí'}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleVisualStyle}
+                className="min-h-[48px] px-3 py-2 rounded-xl bg-cyan-500/90 hover:bg-cyan-400 text-slate-950 text-xs sm:text-sm font-black border border-cyan-100 flex items-center justify-center gap-1.5 cursor-pointer">
+                {visualStyle === '2d' ? '🎨 Vista: Dibujo 2D' : '🧊 Vista: 3D'}
               </button>
               <button
                 type="button"
