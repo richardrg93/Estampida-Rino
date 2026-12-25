@@ -27,6 +27,18 @@ const SPRITE_KEYS = [
   'obs_crate',
   'obs_trampoline',
   'obs_portal',
+  'tree_savanna',
+  'tree_snow',
+  'tree_jungle',
+  'obs_tent',
+  'obs_boulder',
+  'obs_ramp',
+  'obs_barricade',
+  'obs_jeep',
+  'pet_bird',
+  'obs_iceberg',
+  'obs_totem',
+  'obs_obsidian',
 ] as const;
 
 const SPRITE_CACHE = new Map<string, HTMLImageElement>();
@@ -622,6 +634,14 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'ramp') {
+    const rampSp = getReadySprite('obs_ramp');
+    if (rampSp) {
+      const w = 96;
+      const h = (rampSp.naturalHeight / rampSp.naturalWidth) * w;
+      ctx.drawImage(rampSp, -w / 2, -h + 6, w, h);
+      ctx.restore();
+      return;
+    }
     ctx.beginPath();
     ctx.moveTo(-36, 0);
     ctx.lineTo(36, 0);
@@ -674,6 +694,14 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'tent' || kind === 'campGate') {
+    const tentSp = getReadySprite('obs_tent');
+    if (tentSp) {
+      const w = kind === 'campGate' ? 148 : 112;
+      const h = (tentSp.naturalHeight / tentSp.naturalWidth) * w;
+      ctx.drawImage(tentSp, -w / 2, -h + 6, w, h);
+      ctx.restore();
+      return;
+    }
     const w = kind === 'campGate' ? 68 : 44;
     ctx.beginPath();
     ctx.moveTo(-w, 0);
@@ -702,6 +730,14 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'jeep') {
+    const jeepSp = getReadySprite('obs_jeep');
+    if (jeepSp) {
+      const w = 114;
+      const h = (jeepSp.naturalHeight / jeepSp.naturalWidth) * w;
+      ctx.drawImage(jeepSp, -w / 2, -h + 8, w, h);
+      ctx.restore();
+      return;
+    }
     drawOutlinedRect(ctx, -44, -46, 88, 36, 10, '#dc2626', 3.5);
     drawOutlinedRect(ctx, -32, -62, 64, 20, 6, '#7dd3fc', 3);
     drawOutlinedCircle(ctx, -28, -26, 7, '#fef08a', 2.5);
@@ -729,6 +765,14 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'barricade') {
+    const barSp = getReadySprite('obs_barricade');
+    if (barSp) {
+      const w = 104;
+      const h = (barSp.naturalHeight / barSp.naturalWidth) * w;
+      ctx.drawImage(barSp, -w / 2, -h + 6, w, h);
+      ctx.restore();
+      return;
+    }
     drawOutlinedRect(ctx, -44, -36, 88, 32, 6, world.barricadeFrame, 3.5);
     drawOutlinedRect(ctx, -44, -26, 88, 10, 3, world.barricadeStripe, 2.5);
     for (let sx = -30; sx <= 30; sx += 20) {
@@ -756,6 +800,31 @@ export function drawCartoonObstacle(
   ctx.strokeStyle = '#ff2e4c';
   ctx.lineWidth = 4;
   ctx.stroke();
+
+  const hazardSpriteKey =
+    wid === 'snow'
+      ? 'obs_iceberg'
+      : wid === 'jungle'
+        ? 'obs_totem'
+        : wid === 'volcano'
+          ? 'obs_obsidian'
+          : wid === 'savanna'
+            ? 'obs_boulder'
+            : '';
+  const hazSp = hazardSpriteKey ? getReadySprite(hazardSpriteKey) : null;
+  if (hazSp) {
+    const w = kind === 'boulderGiant' ? 108 : 82;
+    const h = (hazSp.naturalHeight / hazSp.naturalWidth) * w;
+    if (kind === 'rollingBoulder') {
+      ctx.translate(0, -h * 0.45);
+      ctx.rotate(t * 7);
+      ctx.drawImage(hazSp, -w / 2, -h / 2, w, h);
+    } else {
+      ctx.drawImage(hazSp, -w / 2, -h + 6, w, h);
+    }
+    ctx.restore();
+    return;
+  }
 
   if (wid === 'snow') {
     // Deep Navy Ice Spire
@@ -788,5 +857,66 @@ export function drawCartoonObstacle(
     drawOutlinedCircle(ctx, r * 0.35, -r * 0.65, r * 0.48, '#1e293b', 3);
   }
 
+  ctx.restore();
+}
+
+/** Draws an illustrated biome tree along the roadside! */
+export function drawCartoonTree(
+  ctx: CanvasRenderingContext2D,
+  world: WorldThemeDef,
+  x: number,
+  y: number,
+  scale: number,
+) {
+  const key =
+    world.id === 'snow'
+      ? 'tree_snow'
+      : world.id === 'jungle'
+        ? 'tree_jungle'
+        : 'tree_savanna';
+  const sp = getReadySprite(key);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  // Soft ground shadow under tree
+  ctx.fillStyle = 'rgba(24, 16, 12, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, -2, 34, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (sp) {
+    const w = world.id === 'savanna' ? 116 : 96;
+    const h = (sp.naturalHeight / sp.naturalWidth) * w;
+    ctx.drawImage(sp, -w / 2, -h + 6, w, h);
+  } else {
+    ctx.fillStyle = world.barkColor;
+    ctx.fillRect(-7, -42, 14, 42);
+    ctx.fillStyle = world.leafColor;
+    ctx.beginPath();
+    ctx.ellipse(0, -52, 34, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Draws the adorable illustrated flying baby bird mascot beside the player! */
+export function drawCartoonPet(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  t: number,
+) {
+  const sp = getReadySprite('pet_bird');
+  ctx.save();
+  ctx.translate(x, y + Math.sin(t * 6.5) * 7);
+  ctx.scale(scale, scale);
+  ctx.rotate(Math.sin(t * 5) * 0.1);
+  if (sp) {
+    const w = 44;
+    const h = (sp.naturalHeight / sp.naturalWidth) * w;
+    ctx.drawImage(sp, -w / 2, -h / 2, w, h);
+  } else {
+    drawOutlinedCircle(ctx, 0, 0, 10, '#38bdf8', 2.5);
+  }
   ctx.restore();
 }

@@ -10,6 +10,7 @@ import {
   Magnet,
   Play,
   RotateCw,
+  Settings,
   Shield,
   ShoppingBag,
   Sparkles,
@@ -1917,9 +1918,10 @@ export default function App() {
           </div>
         )}
 
-      {/* CLEAN, MODERN START SCREEN (lets you see the live animated world & character!) */}
+      {/* START Screen (hidden while Settings/Pause modal is open) */}
       {gameState.status === 'START' &&
         !autoStartPending &&
+        !isGameMenuOpen &&
         !isHowToPlayOpen &&
         !isShopOpen &&
         !isMultiplayerOpen &&
@@ -1957,6 +1959,16 @@ export default function App() {
                   onClick={handleToggleVisualStyle}
                   className="px-3 py-1 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-white text-xs font-black shadow-lg cursor-pointer">
                   {visualStyle === '2d' ? '🎨 2D' : '🧊 3D'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Ajustes"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsGameMenuOpen(true);
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#2b150a]/85 hover:bg-[#472512] border border-amber-400/70 text-amber-200 flex items-center justify-center shadow cursor-pointer">
+                  <Settings size={16} />
                 </button>
                 <button
                   type="button"
@@ -2102,10 +2114,10 @@ export default function App() {
             <h2
               className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-bold text-amber-300"
               style={{fontFamily: THEME.fontDisplay}}>
-              PAUSA
+              {gameState.status === 'START' ? 'AJUSTES' : 'PAUSA'}
             </h2>
 
-            {/* Only Resume is full-width */}
+            {/* Only Resume / Back is full-width */}
             <button
               type="button"
               onClick={handleTogglePause}
@@ -2113,31 +2125,35 @@ export default function App() {
               className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black flex items-center justify-center gap-2 border-2 border-yellow-100 cursor-pointer"
               style={{fontFamily: THEME.fontDisplay}}>
               <Play size={18} fill="#2e180c" />
-              Reanudar
+              {gameState.status === 'START' ? 'Volver' : 'Reanudar'}
             </button>
 
             {/* Secondary buttons in 2-col grid (<= 4 rows total) */}
             <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsGameMenuOpen(false);
-                  startRun(
-                    gameStateRef.current.level,
-                    levelStartScoreRef.current,
-                  );
-                }}
-                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
-                <RotateCw size={15} />
-                Reiniciar
-              </button>
-              <button
-                type="button"
-                onClick={handleQuitToMenu}
-                className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
-                <Home size={15} />
-                Ir al Menú
-              </button>
+              {gameState.status !== 'START' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsGameMenuOpen(false);
+                      startRun(
+                        gameStateRef.current.level,
+                        levelStartScoreRef.current,
+                      );
+                    }}
+                    className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                    <RotateCw size={15} />
+                    Reiniciar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleQuitToMenu}
+                    className="min-h-[48px] px-3 py-2 rounded-xl bg-[#4f2a15] hover:bg-[#66371c] text-amber-100 text-xs sm:text-sm font-extrabold border border-amber-500/60 flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Home size={15} />
+                    Ir al Menú
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleToggleSfx}

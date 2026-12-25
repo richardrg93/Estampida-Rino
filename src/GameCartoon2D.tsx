@@ -2,6 +2,8 @@ import React, {useEffect, useRef} from 'react';
 import {
   drawCartoonHero,
   drawCartoonObstacle,
+  drawCartoonPet,
+  drawCartoonTree,
 } from './components/CartoonSprites';
 import {createSeededRng} from './components/SavannaModels';
 import {getConfig} from './constants';
@@ -1025,54 +1027,86 @@ export function GameCartoon2D(props: GameCartoon2DProps) {
       const wDef = p.activeWorld;
       const horizonY = H * 0.34;
 
-      // 1. Vibrant Cartoon Sky Gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 12);
+      // 1. Vibrant Cartoon Sky Gradient + Fluffy Drifting Clouds!
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
       skyGrad.addColorStop(0, wDef.skyTop);
-      skyGrad.addColorStop(0.55, wDef.skyMid);
+      skyGrad.addColorStop(0.58, wDef.skyMid);
       skyGrad.addColorStop(1, wDef.skyHorizon);
       ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, W, horizonY + 14);
+      ctx.fillRect(0, 0, W, horizonY + 16);
 
-      // Sun / Moon disc with cartoon glow
-      ctx.fillStyle = wDef.halo;
-      ctx.globalAlpha = 0.35;
+      // Sun / Moon disc with soft warm cartoon halo
+      const sunGrad = ctx.createRadialGradient(W * 0.78, horizonY * 0.4, 14, W * 0.78, horizonY * 0.4, 72);
+      sunGrad.addColorStop(0, wDef.disc);
+      sunGrad.addColorStop(0.45, wDef.halo);
+      sunGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sunGrad;
       ctx.beginPath();
-      ctx.arc(W * 0.78, horizonY * 0.42, 46, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = wDef.disc;
-      ctx.beginPath();
-      ctx.arc(W * 0.78, horizonY * 0.42, 26, 0, Math.PI * 2);
+      ctx.arc(W * 0.78, horizonY * 0.4, 72, 0, Math.PI * 2);
       ctx.fill();
 
-      // Cartoon Mountain Silhouettes on Horizon
-      ctx.fillStyle = wDef.mountainB;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY + 2);
-      for (let i = 0; i <= 6; i++) {
-        const mx = (W / 6) * i;
-        const mh = i % 2 === 0 ? 22 : 52;
-        ctx.lineTo(mx, horizonY - mh);
+      // Fluffy Cartoon Clouds drifting gently in the sky
+      ctx.fillStyle = wDef.id === 'volcano' || wDef.id === 'neon' ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.82)';
+      for (let c = 0; c < 4; c++) {
+        const cx = ((c * 0.31 + elapsed * 0.012) % 1.25 - 0.12) * W;
+        const cy = horizonY * (0.24 + (c % 2) * 0.22);
+        const cs = 18 + (c % 3) * 6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, cs, 0, Math.PI * 2);
+        ctx.arc(cx + cs * 0.9, cy - cs * 0.25, cs * 0.85, 0, Math.PI * 2);
+        ctx.arc(cx + cs * 1.7, cy + cs * 0.05, cs * 0.72, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.lineTo(W, horizonY + 2);
+
+      // Layered Rolling Cartoon Hills & Mesas (smooth curves, no ugly jagged triangles!)
+      ctx.fillStyle = wDef.mountainA;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 6);
+      ctx.quadraticCurveTo(W * 0.16, horizonY - 56, W * 0.36, horizonY - 14);
+      ctx.quadraticCurveTo(W * 0.54, horizonY - 68, W * 0.74, horizonY - 18);
+      ctx.quadraticCurveTo(W * 0.9, horizonY - 54, W, horizonY - 8);
+      ctx.lineTo(W, horizonY + 6);
       ctx.closePath();
       ctx.fill();
 
-      // 2. Side Terrain Verges
+      ctx.fillStyle = wDef.mountainB;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 6);
+      ctx.quadraticCurveTo(W * 0.25, horizonY - 34, W * 0.5, horizonY - 6);
+      ctx.quadraticCurveTo(W * 0.78, horizonY - 38, W, horizonY - 2);
+      ctx.lineTo(W, horizonY + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      // 2. Rich Side Terrain Verges with soft sunlit depth bands
       const vergeGrad = ctx.createLinearGradient(0, horizonY, 0, H);
-      vergeGrad.addColorStop(0, wDef.vergeAlt2);
-      vergeGrad.addColorStop(1, wDef.vergeBase);
+      vergeGrad.addColorStop(0, wDef.vergeAlt1);
+      vergeGrad.addColorStop(0.45, wDef.vergeBase);
+      vergeGrad.addColorStop(1, wDef.vergeAlt2);
       ctx.fillStyle = vergeGrad;
       ctx.fillRect(0, horizonY, W, H - horizonY);
 
-      // 3. Perspective 3-Lane Cartoon Road Trapezoid
-      const roadHalfBottom = Math.min(W * 0.46, 250);
-      const roadHalfTop = Math.min(W * 0.08, 36);
+      // 3. Soft Natural 3-Lane Cartoon Road (NO harsh black horizon box!)
+      const roadHalfBottom = Math.min(W * 0.48, 258);
+      const roadHalfTop = Math.min(W * 0.075, 34);
+      const shoulderBottom = roadHalfBottom + 18;
+      const shoulderTop = roadHalfTop + 5;
+
+      // Soft grass/sand shoulder rim
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5 - shoulderTop, horizonY);
+      ctx.lineTo(W * 0.5 + shoulderTop, horizonY);
+      ctx.lineTo(W * 0.5 + shoulderBottom, H);
+      ctx.lineTo(W * 0.5 - shoulderBottom, H);
+      ctx.closePath();
+      ctx.fillStyle = wDef.roadEdge;
+      ctx.fill();
+
+      // Inner sunlit road surface
       const roadGrad = ctx.createLinearGradient(0, horizonY, 0, H);
       roadGrad.addColorStop(0, wDef.roadEdge);
-      roadGrad.addColorStop(0.35, wDef.roadMid);
+      roadGrad.addColorStop(0.25, wDef.roadMid);
       roadGrad.addColorStop(1, wDef.roadCenter);
-
       ctx.beginPath();
       ctx.moveTo(W * 0.5 - roadHalfTop, horizonY);
       ctx.lineTo(W * 0.5 + roadHalfTop, horizonY);
@@ -1081,17 +1115,22 @@ export function GameCartoon2D(props: GameCartoon2DProps) {
       ctx.closePath();
       ctx.fillStyle = roadGrad;
       ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#18100c';
-      ctx.stroke();
+
+      // Soft horizon atmospheric haze blending road cleanly into the distance!
+      const hazeGrad = ctx.createLinearGradient(0, horizonY - 6, 0, horizonY + 42);
+      hazeGrad.addColorStop(0, wDef.skyHorizon);
+      hazeGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = hazeGrad;
+      ctx.fillRect(0, horizonY - 6, W, 48);
 
       // Animated Scrolling Lane Dashes
       const dashOffset = (s.roadScroll * 0.08) % 1;
       ctx.strokeStyle = wDef.laneStripe;
+      ctx.lineCap = 'round';
       for (const laneFrac of [-0.33, 0.33]) {
         for (let d = 0; d < 9; d++) {
-          const t0 = Math.max(0.02, (d + dashOffset) / 9);
-          const t1 = Math.min(1, t0 + 0.06);
+          const t0 = Math.max(0.06, (d + dashOffset) / 9);
+          const t1 = Math.min(1, t0 + 0.055);
           const y0 = horizonY + (H - horizonY) * (t0 * t0);
           const y1 = horizonY + (H - horizonY) * (t1 * t1);
           const x0 = W * 0.5 + (roadHalfTop + (roadHalfBottom - roadHalfTop) * (t0 * t0)) * laneFrac;
@@ -1104,29 +1143,16 @@ export function GameCartoon2D(props: GameCartoon2DProps) {
         }
       }
 
-      // 4. Scrolling Cartoon Roadside Trees / Pillars
-      for (let i = 0; i < 7; i++) {
-        const prog = ((i / 7) + (s.roadScroll * 0.035)) % 1;
+      // 4. Scrolling Illustrated Cartoon Roadside Trees!
+      for (let i = 0; i < 6; i++) {
+        const prog = ((i / 6) + (s.roadScroll * 0.032)) % 1;
         const p2 = prog * prog;
         const ty = horizonY + (H - horizonY) * p2;
-        const sc = 0.25 + p2 * 0.95;
-        const edgeOffset = roadHalfTop + (roadHalfBottom - roadHalfTop) * p2 + 38 * sc;
+        const sc = 0.22 + p2 * 0.98;
+        const edgeOffset = roadHalfTop + (roadHalfBottom - roadHalfTop) * p2 + 52 * sc;
         for (const side of [-1, 1]) {
           const tx = W * 0.5 + side * edgeOffset;
-          ctx.save();
-          ctx.translate(tx, ty);
-          ctx.scale(sc, sc);
-          ctx.fillStyle = wDef.barkColor;
-          ctx.strokeStyle = '#18100c';
-          ctx.lineWidth = 3;
-          ctx.fillRect(-7, -42, 14, 42);
-          ctx.strokeRect(-7, -42, 14, 42);
-          ctx.fillStyle = wDef.leafColor;
-          ctx.beginPath();
-          ctx.ellipse(0, -52, 34, 18, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
+          drawCartoonTree(ctx, wDef, tx, ty, sc);
         }
       }
 
@@ -1201,16 +1227,10 @@ export function GameCartoon2D(props: GameCartoon2DProps) {
             blinkOff,
           });
 
-          // Cute Floating Mini-Pet Bird beside player!
-          const petX = heroPr.sx + 58 * heroPr.scale;
-          const petY = heroPr.sy - 68 * heroPr.scale + Math.sin(elapsed * 6) * 8;
-          ctx.fillStyle = '#38bdf8';
-          ctx.strokeStyle = '#18100c';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(petX, petY, 10 * heroPr.scale, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          // Adorable Illustrated Flying Baby Bird Mascot beside player!
+          const petX = heroPr.sx + 68 * heroPr.scale;
+          const petY = heroPr.sy - 74 * heroPr.scale;
+          drawCartoonPet(ctx, petX, petY, heroPr.scale, elapsed);
         },
       });
 
