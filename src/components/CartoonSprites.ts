@@ -8,6 +8,48 @@ import {
 
 const INK = '#18100c';
 
+const SPRITE_KEYS = [
+  'pup_police',
+  'pup_fire',
+  'pup_pilot',
+  'pup_builder',
+  'pup_eco',
+  'pup_aqua',
+  'rhino',
+  'wolf',
+  'trex',
+  'triceratops',
+  'stego',
+  'lion',
+  'fruit_watermelon',
+  'fruit_pineapple',
+  'fruit_banana',
+  'obs_crate',
+  'obs_trampoline',
+  'obs_portal',
+] as const;
+
+const SPRITE_CACHE = new Map<string, HTMLImageElement>();
+let spritesBooted = false;
+
+function ensureSpritesLoaded(): void {
+  if (spritesBooted || typeof window === 'undefined') return;
+  spritesBooted = true;
+  for (const key of SPRITE_KEYS) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = `./sprites/${key}.png`;
+    SPRITE_CACHE.set(key, img);
+  }
+}
+
+function getReadySprite(key: string): HTMLImageElement | null {
+  ensureSpritesLoaded();
+  const img = SPRITE_CACHE.get(key);
+  if (img && img.complete && img.naturalWidth > 0) return img;
+  return null;
+}
+
 function roundRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -130,7 +172,19 @@ export function drawCartoonHero(
     ctx.restore();
   }
 
-  if (isPupVehicle(opts.animal)) {
+  const heroSprite = getReadySprite(opts.animal);
+  if (heroSprite) {
+    // Lively cartoon squash-and-stretch + reverse mirror flip on the crisp illustrated sprite!
+    ctx.save();
+    const squash = opts.grounded ? 1 + Math.sin(opts.t * 16) * 0.045 : 1.06;
+    const stretchX = opts.grounded ? 1 / Math.sqrt(squash) : 0.94;
+    if (opts.reverse) ctx.scale(-stretchX, squash);
+    else ctx.scale(stretchX, squash);
+    const drawW = isPupVehicle(opts.animal) ? 132 : 126;
+    const drawH = (heroSprite.naturalHeight / heroSprite.naturalWidth) * drawW;
+    ctx.drawImage(heroSprite, -drawW / 2, -drawH + 6, drawW, drawH);
+    ctx.restore();
+  } else if (isPupVehicle(opts.animal)) {
     drawCartoonPupVehicle(ctx, opts.animal, opts.t, opts.reverse);
   } else {
     drawCartoonWildAnimal(ctx, opts.animal, opts.skin, opts.t, opts.reverse, opts.stampede);
@@ -402,6 +456,15 @@ export function drawCartoonObstacle(
   ctx.scale(scale, scale);
 
   if (kind === 'worldPortal') {
+    const portalSp = getReadySprite('obs_portal');
+    if (portalSp) {
+      const pulse = 1 + Math.sin(t * 7) * 0.04;
+      const w = 185 * pulse;
+      const h = (portalSp.naturalHeight / portalSp.naturalWidth) * w;
+      ctx.drawImage(portalSp, -w / 2, -h + 8, w, h);
+      ctx.restore();
+      return;
+    }
     // Swirling Cartoon Dimension Portal Archway!
     const grad = ctx.createRadialGradient(0, -68, 8, 0, -68, 88);
     grad.addColorStop(0, '#f0abfc');
@@ -444,6 +507,23 @@ export function drawCartoonObstacle(
   if (kind === 'fruit') {
     const bob = Math.sin(t * 5) * 6;
     ctx.translate(0, -32 + bob);
+    const fruitKey =
+      fruitKind === 'watermelon'
+        ? 'fruit_watermelon'
+        : fruitKind === 'pineapple'
+          ? 'fruit_pineapple'
+          : fruitKind === 'banana'
+            ? 'fruit_banana'
+            : '';
+    const fruitSp = fruitKey ? getReadySprite(fruitKey) : null;
+    if (fruitSp) {
+      const w = fruitKind === 'pineapple' ? 46 : 62;
+      const h = (fruitSp.naturalHeight / fruitSp.naturalWidth) * w;
+      ctx.rotate(Math.sin(t * 4) * 0.1);
+      ctx.drawImage(fruitSp, -w / 2, -h / 2, w, h);
+      ctx.restore();
+      return;
+    }
     if (fruitKind === 'watermelon') {
       ctx.beginPath();
       ctx.arc(0, 0, 24, 0, Math.PI);
@@ -527,6 +607,14 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'trampoline') {
+    const trampSp = getReadySprite('obs_trampoline');
+    if (trampSp) {
+      const w = 96;
+      const h = (trampSp.naturalHeight / trampSp.naturalWidth) * w;
+      ctx.drawImage(trampSp, -w / 2, -h + 6, w, h);
+      ctx.restore();
+      return;
+    }
     drawOutlinedRect(ctx, -38, -14, 76, 14, 7, '#22d3ee', 3);
     drawOutlinedRect(ctx, -30, -20, 60, 10, 5, '#ef4444', 3);
     ctx.restore();
@@ -554,6 +642,16 @@ export function drawCartoonObstacle(
   }
 
   if (kind === 'crate' || kind === 'sandstone') {
+    if (kind === 'crate') {
+      const crateSp = getReadySprite('obs_crate');
+      if (crateSp) {
+        const w = 72;
+        const h = (crateSp.naturalHeight / crateSp.naturalWidth) * w;
+        ctx.drawImage(crateSp, -w / 2, -h + 4, w, h);
+        ctx.restore();
+        return;
+      }
+    }
     const col = kind === 'sandstone' ? '#0d9488' : '#b45309';
     drawOutlinedRect(ctx, -26, -48, 52, 48, 7, col, 3.5);
     ctx.strokeStyle = kind === 'sandstone' ? '#67e8f9' : '#fde68a';
