@@ -171,43 +171,169 @@ export interface PublicRoomListing {
 export class PublicLobbyDirectory {
   private channel: RealtimeChannel | null = null;
   private myKey: string;
+  private isSubscribed = false;
+  private pendingRoom: PublicRoomListing | null = null;
+  private broadcastRooms = new Map<string, {room: PublicRoomListing; seenAt: number}>();
+  private heartbeatTimer: number | null = null;
+  private pruneTimer: number | null = null;
+  private onRoomsChangeCb: ((rooms: PublicRoomListing[]) => void) | null = null;
 
   constructor() {
     this.myKey = getPlayerId();
   }
 
-  subscribe(onRoomsChange: (rooms: PublicRoomListing[]) => void): void {
-    const sb = getSupabase();
-    const ch = sb.channel('rhino-public-lobby', {
-      config: {presence: {key: this.myKey}},
-    });
-    this.channel = ch;
+  private emitMerged(): void {
+    if (!this.onRoomsChangeCb) return;
+    const now = Date.now();
+    const merged = new Map<string, PublicRoomListing>();
 
-    const emit = () => {
-      const state = ch.presenceState<PublicRoomListing>();
-      const list: PublicRoomListing[] = [];
+    // 1. Live Presence entries
+    if (this.channel) {
+      const state = this.channel.presenceState<PublicRoomListing>();
       for (const entries of Object.values(state)) {
         if (entries && entries.length > 0 && entries[0]?.code) {
-          list.push(entries[0]);
+          merged.set(entries[0].code, entries[0]);
         }
       }
-      list.sort((a, b) => Number(a.status === 'racing') - Number(b.status === 'racing'));
-      onRoomsChange(list);
-    };
+    }
+
+    // 2. Live Broadcast announcements (instant cross-platform Android <-> iPhone fallback)
+    for (const [code, entry] of this.broadcastRooms.entries()) {
+      if (now - entry.seenAt > 12000) {
+        this.broadcastRooms.delete(code);
+      } else {
+        merged.set(code, entry.room);
+      }
+    }
+
+    const list = Array.from(merged.values());
+    list.sort((a, b) => Number(a.status === 'racing') - Number(b.status === 'racing'));
+    this.onRoomsChangeCb(list);
+  }
+
+  private startHeartbeat(): void {
+    if (this.heartbeatTimer !== null) return;
+    this.heartbeatTimer = window.setInterval(() => {
+      if (this.channel && this.isSubscribed && this.pendingRoom) {
+        void this.channel.send({
+          type: 'broadcast',
+          event: 'room_announce',
+          payload: this.pendingRoom,
+        });
+      }
+    }, 3500);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  subscribe(onRoomsChange: (rooms: PublicRoomListing[]) => void): void {
+    this.onRoomsChangeCb = onRoomsChange;
+    const sb = getSupabase();
+    const ch = sb.channel('rhino-public-lobby', {
+      config: {
+        presence: {key: this.myKey},
+        broadcast: {self: false},
+      },
+    });
+    this.channel = ch;
+    this.isSubscribed = false;
+
+    const emit = () => this.emitMerged();
 
     ch.on('presence', {event: 'sync'}, emit)
       .on('presence', {event: 'join'}, emit)
       .on('presence', {event: 'leave'}, emit)
-      .subscribe();
+      .on('broadcast', {event: 'room_announce'}, ({payload}) => {
+        const room = payload as PublicRoomListing | undefined;
+        if (room?.code) {
+          this.broadcastRooms.set(room.code, {room, seenAt: Date.now()});
+          this.emitMerged();
+        }
+      })
+      .on('broadcast', {event: 'room_closed'}, ({payload}) => {
+        const code = (payload as {code?: string} | undefined)?.code;
+        if (code) {
+          this.broadcastRooms.delete(code);
+          this.emitMerged();
+        }
+      })
+      .on('broadcast', {event: 'room_request'}, () => {
+        // Another phone just opened Public Rooms: immediately announce our hosted room!
+        if (this.channel && this.isSubscribed && this.pendingRoom) {
+          void this.channel.send({
+            type: 'broadcast',
+            event: 'room_announce',
+            payload: this.pendingRoom,
+          });
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          this.isSubscribed = true;
+          // Ask all existing hosts to announce immediately
+          void ch.send({
+            type: 'broadcast',
+            event: 'room_request',
+            payload: {from: this.myKey},
+          });
+          // Flush any room advertisement queued before SUBSCRIBED completed!
+          if (this.pendingRoom) {
+            try {
+              await ch.track(this.pendingRoom);
+            } catch {
+              // Ignore track error
+            }
+            void ch.send({
+              type: 'broadcast',
+              event: 'room_announce',
+              payload: this.pendingRoom,
+            });
+            this.startHeartbeat();
+          }
+          this.emitMerged();
+        }
+      });
+
+    if (this.pruneTimer === null) {
+      this.pruneTimer = window.setInterval(() => {
+        if (this.broadcastRooms.size > 0) this.emitMerged();
+      }, 4500);
+    }
   }
 
   async advertiseRoom(room: PublicRoomListing): Promise<void> {
-    if (!this.channel) return;
-    await this.channel.track(room);
+    this.pendingRoom = room;
+    if (!this.channel || !this.isSubscribed) return;
+    try {
+      await this.channel.track(room);
+    } catch {
+      // Ignore track error
+    }
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'room_announce',
+      payload: room,
+    });
+    this.startHeartbeat();
   }
 
   async stopAdvertising(): Promise<void> {
+    const closingCode = this.pendingRoom?.code;
+    this.pendingRoom = null;
+    this.stopHeartbeat();
     if (!this.channel) return;
+    if (closingCode && this.isSubscribed) {
+      void this.channel.send({
+        type: 'broadcast',
+        event: 'room_closed',
+        payload: {code: closingCode},
+      });
+    }
     try {
       await this.channel.untrack();
     } catch {
@@ -216,6 +342,14 @@ export class PublicLobbyDirectory {
   }
 
   disconnect(): void {
+    this.stopHeartbeat();
+    if (this.pruneTimer !== null) {
+      window.clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+    this.isSubscribed = false;
+    this.pendingRoom = null;
+    this.broadcastRooms.clear();
     if (this.channel) {
       const sb = getSupabase();
       void sb.removeChannel(this.channel);
