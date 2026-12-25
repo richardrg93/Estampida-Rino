@@ -230,6 +230,8 @@ interface SceneProps {
   ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
+  lightningSlowTrigger?: number;
+  onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
     x: number;
     y: number;
@@ -503,6 +505,8 @@ function Scene({
   onArcadeVictory,
   rivalsRef,
   rivalRoster,
+  lightningSlowTrigger = 0,
+  onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
   stampedeDuration,
@@ -726,6 +730,7 @@ function Scene({
     fartDashCooldown: 0,
     fartDashTimer: 0,
     fartPuffEmitTimer: 0,
+    lightningSlowTimer: 0,
     invulnTimer: 0,
     combo: 1,
     comboTimer: 0,
@@ -1446,8 +1451,33 @@ function Scene({
     if (s.fartDashTimer > 0 && activeRun) {
       s.fartDashTimer = Math.max(0, s.fartDashTimer - dt);
     }
+    if (s.lightningSlowTimer > 0 && activeRun) {
+      s.lightningSlowTimer = Math.max(0, s.lightningSlowTimer - dt);
+    }
 
-    // Speed progression with distance + Stampede + Gauntlet Surge + Reverse precision slow-down
+    // 20m Max-Gap Rubber-Banding in Live Multiplayer Races (keeps rivals ALWAYS visible & passable!)
+    let maxActiveRivalDist = -1;
+    let rubberMult = 1;
+    if (activeRun && rivalsRef && rivalsRef.current.size > 0) {
+      const nowMs = Date.now();
+      for (const rv of rivalsRef.current.values()) {
+        if (!rv.ended && nowMs - rv.updatedAt < 6500) {
+          if (rv.distance > maxActiveRivalDist) {
+            maxActiveRivalDist = rv.distance;
+          }
+        }
+      }
+      if (maxActiveRivalDist > 0) {
+        const gapBehind = maxActiveRivalDist - s.distance;
+        if (gapBehind > 5) {
+          rubberMult = 1 + Math.min(0.28, (gapBehind - 5) * 0.018);
+        } else if (gapBehind < -12) {
+          rubberMult = 0.95;
+        }
+      }
+    }
+
+    // Speed progression with distance + Stampede + Gauntlet Surge + Reverse + Rubber-band + Lightning
     const targetBaseSpeed = Math.min(
       getConfig('maxSpeed'),
       getConfig('baseSpeed') + s.distance * 0.024,
@@ -1459,7 +1489,8 @@ function Scene({
         : s.reverseActive
           ? 0.84
           : 1;
-    const speedGoal = activeRun ? targetBaseSpeed * boostMult : 0;
+    const lightningMult = s.lightningSlowTimer > 0 ? 0.66 : 1;
+    const speedGoal = activeRun ? targetBaseSpeed * boostMult * rubberMult * lightningMult : 0;
     s.speed = approach(s.speed, speedGoal, s.stampedeActive || s.surgeTimer > 0 ? 10 : 5, dt);
     highSpeedRef.current = THREE.MathUtils.clamp(
       (s.speed - getConfig('baseSpeed')) / Math.max(1, getConfig('maxSpeed') - getConfig('baseSpeed')),
@@ -1485,6 +1516,7 @@ function Scene({
         gameAudio.playFartTurbo(true);
         gameAudio.playPowerupChime();
         haptics.stampede();
+        onFartSabotage?.();
         onMissionEvent?.('stampede', 1);
         spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.6, 22, '#84cc16', 1.95, 1.55);
         spawnDust(s.rhinoX, 0.2, 0.8, 12, '#ffcf3d', 1.85, 1.25);
@@ -1501,6 +1533,7 @@ function Scene({
         emitWorldPopup(s.rhinoX, s.rhinoY + 2.4, 0, '💨 ¡PRRRT!', 'surge', '¡TURBO IMPULSO!');
         gameAudio.playFartTurbo(false);
         haptics.smash(false);
+        onFartSabotage?.();
         spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.5, 16, '#84cc16', 1.75, 1.35);
         pushHud('');
       }
@@ -1650,6 +1683,10 @@ function Scene({
     if (activeRun) {
       if (raceStartMsRef.current === 0) raceStartMsRef.current = performance.now();
       s.distance += s.speed * dt * 0.48;
+      // Hard-cap 20m max separation behind active rival leader so rivals NEVER disappear off-screen!
+      if (maxActiveRivalDist > 0 && maxActiveRivalDist - s.distance > 20) {
+        s.distance = maxActiveRivalDist - 20;
+      }
       s.scoreFloat += s.speed * dt * 0.65 * scoreMult;
       const distStep = Math.floor(s.distance / 50);
       if (distStep > lastMissionDistStepRef.current) {
@@ -2589,6 +2626,23 @@ function Scene({
     }
   }
 
+  // Incoming Rival Lightning Sabotage effect!
+  const lastLightningRef = useRef(lightningSlowTrigger);
+  useEffect(() => {
+    if (lightningSlowTrigger === lastLightningRef.current) return;
+    lastLightningRef.current = lightningSlowTrigger;
+    const s = simRef.current;
+    if (s.ended || s.stampedeActive) return;
+    s.lightningSlowTimer = 1.6;
+    s.shakeTime = Math.max(s.shakeTime, 0.45);
+    s.shakeAmp = Math.max(s.shakeAmp, 0.55);
+    spawnDust(s.rhinoX, s.rhinoY + 1.0, 0, 18, '#fde047', 1.8, 1.35);
+    gameAudio.playChiptuneExplosion();
+    haptics.hurt();
+    pushToast('⚡ ¡TE CAYÓ UN RAYO!', 'danger');
+    emitWorldPopup(s.rhinoX, s.rhinoY + 2.5, 0, '⚡ ¡RAYO!', 'danger', '-VELOCIDAD');
+  }, [lightningSlowTrigger, emitWorldPopup, spawnDust]);
+
   // Seamless in-place Revive when user spends fruits on Game Over
   const lastReviveRef = useRef(reviveTrigger);
   useEffect(() => {
@@ -3233,6 +3287,8 @@ export function Game({
   onArcadeVictory,
   rivalsRef,
   rivalRoster,
+  lightningSlowTrigger = 0,
+  onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
   stampedeDuration,
@@ -3272,6 +3328,8 @@ export function Game({
   ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
+  lightningSlowTrigger?: number;
+  onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
     x: number;
     y: number;
@@ -3389,6 +3447,8 @@ export function Game({
                 onArcadeVictory={onArcadeVictory}
                 rivalsRef={rivalsRef}
                 rivalRoster={rivalRoster}
+                lightningSlowTrigger={lightningSlowTrigger}
+                onFartSabotage={onFartSabotage}
                 onLiveTelemetry={onLiveTelemetry}
                 onMissionEvent={onMissionEvent}
                 stampedeDuration={stampedeDuration}

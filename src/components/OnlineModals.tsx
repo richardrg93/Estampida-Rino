@@ -26,6 +26,7 @@ import {
 import {
   type LeaderboardEntry,
   type PublicRoomListing,
+  type RaceMode,
   type RoomMember,
 } from '../utils/multiplayer';
 import {
@@ -60,6 +61,9 @@ export function MultiplayerModal({
   onSelectWorld,
   goalMeters,
   onSelectGoalMeters,
+  raceMode,
+  onSelectRaceMode,
+  sessionWins,
   onCreateRoom,
   onJoinRoom,
   onStartRace,
@@ -78,6 +82,9 @@ export function MultiplayerModal({
   onSelectWorld: (w: WorldThemeId) => void;
   goalMeters: number;
   onSelectGoalMeters: (m: number) => void;
+  raceMode: RaceMode;
+  onSelectRaceMode: (m: RaceMode) => void;
+  sessionWins: Record<string, number>;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onStartRace: () => void;
@@ -259,57 +266,98 @@ export function MultiplayerModal({
                       </span>
                       {m.isHost && <Crown size={12} className="text-yellow-300 shrink-0" />}
                     </div>
-                    <span className="text-[10px] font-bold text-amber-200/80 shrink-0">
-                      {an.name} · {sk.name.split(' ')[0]}
+                    <span className="text-[10px] font-bold text-amber-200/80 shrink-0 flex items-center gap-1.5">
+                      {(sessionWins[m.playerId] ?? 0) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/25 text-yellow-200 font-black">
+                          🏆 {sessionWins[m.playerId]}
+                        </span>
+                      )}
+                      <span>
+                        {an.name} · {sk.name.split(' ')[0]}
+                      </span>
                     </span>
                   </div>
                 );
               })}
             </div>
 
-            {/* Host Controls: World + Race Finish Distance */}
+            {/* Host Controls: Mode + World + Race Finish Distance */}
             {isHost && (
               <div className="w-full space-y-2">
                 <div className="space-y-1">
                   <div className="text-[11px] font-extrabold text-amber-200">
-                    Escenario de la carrera:
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {WORLD_THEMES.map((w) => (
-                      <button
-                        key={w.id}
-                        type="button"
-                        onClick={() => onSelectWorld(w.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
-                          selectedWorld === w.id
-                            ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
-                            : 'bg-[#3c1e0f] text-amber-200 border-amber-600/50'
-                        }`}>
-                        {w.emoji} {w.name.split(' ')[0]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1">
-                    <Flag size={12} /> Distancia de la Meta:
+                    Modo de Competencia (máx. 20m entre rivales):
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {RACE_DISTANCES.map((dist) => (
+                    {(
+                      [
+                        {id: 'normal', label: '🏁 Carrera'},
+                        {id: 'cup', label: '🏆 Copa x3'},
+                        {id: 'survival', label: '💀 Superviv.'},
+                      ] as const
+                    ).map((m) => (
                       <button
-                        key={dist}
+                        key={m.id}
                         type="button"
-                        onClick={() => onSelectGoalMeters(dist)}
-                        className={`py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
-                          goalMeters === dist
-                            ? 'bg-emerald-400 text-slate-950 border-emerald-100'
+                        onClick={() => onSelectRaceMode(m.id)}
+                        className={`py-1.5 rounded-lg text-[11px] font-black border cursor-pointer ${
+                          raceMode === m.id
+                            ? 'bg-cyan-400 text-slate-950 border-cyan-100'
                             : 'bg-[#3c1e0f] text-amber-200 border-amber-600/50'
                         }`}>
-                        🏁 {dist}m
+                        {m.label}
                       </button>
                     ))}
                   </div>
                 </div>
+                {raceMode !== 'cup' ? (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-extrabold text-amber-200">
+                      Escenario de la carrera:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WORLD_THEMES.map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => onSelectWorld(w.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                            selectedWorld === w.id
+                              ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
+                              : 'bg-[#3c1e0f] text-amber-200 border-amber-600/50'
+                          }`}>
+                          {w.emoji} {w.name.split(' ')[0]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg bg-amber-950/60 border border-amber-400/50 px-2.5 py-1.5 text-[11px] font-bold text-amber-200">
+                    🏆 Copa de 3 Mundos: 🌅 Sabana → ❄️ Nieve → 🌋 Volcán (600m c/u)
+                  </div>
+                )}
+                {raceMode === 'normal' && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-extrabold text-amber-200 flex items-center gap-1">
+                      <Flag size={12} /> Distancia de la Meta:
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {RACE_DISTANCES.map((dist) => (
+                        <button
+                          key={dist}
+                          type="button"
+                          onClick={() => onSelectGoalMeters(dist)}
+                          className={`py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
+                            goalMeters === dist
+                              ? 'bg-emerald-400 text-slate-950 border-emerald-100'
+                              : 'bg-[#3c1e0f] text-amber-200 border-amber-600/50'
+                          }`}>
+                          🏁 {dist}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -321,7 +369,11 @@ export function MultiplayerModal({
                 className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 text-base font-black flex items-center justify-center gap-2 border-2 border-emerald-100 cursor-pointer"
                 style={{fontFamily: THEME.fontDisplay}}>
                 <Play size={18} fill="#020617" />
-                ¡EMPEZAR CARRERA ({goalMeters}m)!
+                {raceMode === 'cup'
+                  ? '¡EMPEZAR COPA (3 MUNDOS)!'
+                  : raceMode === 'survival'
+                    ? '¡EMPEZAR SUPERVIVENCIA!'
+                    : `¡EMPEZAR CARRERA (${goalMeters}m)!`}
               </button>
             ) : (
               <div className="w-full rounded-xl bg-cyan-950/70 border border-cyan-400/50 p-3 text-center text-xs font-extrabold text-cyan-200 animate-pulse">

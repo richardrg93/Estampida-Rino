@@ -151,11 +151,28 @@ export interface RivalTelemetry {
   updatedAt: number;
 }
 
+export type RaceMode = 'normal' | 'cup' | 'survival';
+
 export interface RaceStartPayload {
   seed: number;
   worldId: WorldThemeId;
   goalMeters: number;
+  mode?: RaceMode;
+  cupRound?: number; // 1..3
   startedAt: number;
+}
+
+export interface RaceSabotagePayload {
+  fromPlayerId: string;
+  fromNickname: string;
+  kind: 'fart_cloud' | 'lightning';
+  targetPlayerId?: string; // undefined = affects all nearby rivals
+}
+
+export interface RaceEmotePayload {
+  fromPlayerId: string;
+  fromNickname: string;
+  emoji: string;
 }
 
 export interface PublicRoomListing {
@@ -363,6 +380,8 @@ export interface LiveRaceCallbacks {
   onMembersChange: (members: RoomMember[]) => void;
   onRaceStart: (payload: RaceStartPayload) => void;
   onRivalUpdate: (telemetry: RivalTelemetry) => void;
+  onSabotage?: (payload: RaceSabotagePayload) => void;
+  onEmote?: (payload: RaceEmotePayload) => void;
 }
 
 export class LiveRaceRoom {
@@ -423,6 +442,20 @@ export class LiveRaceRoom {
           });
         }
       })
+      .on('broadcast', {event: 'sabotage'}, ({payload}) => {
+        const sab = payload as RaceSabotagePayload | undefined;
+        if (sab && sab.fromPlayerId !== this.myPlayerId) {
+          if (!sab.targetPlayerId || sab.targetPlayerId === this.myPlayerId) {
+            cb.onSabotage?.(sab);
+          }
+        }
+      })
+      .on('broadcast', {event: 'emote'}, ({payload}) => {
+        const em = payload as RaceEmotePayload | undefined;
+        if (em && em.emoji) {
+          cb.onEmote?.(em);
+        }
+      })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
           cb.onStatusChange('connected');
@@ -454,12 +487,45 @@ export class LiveRaceRoom {
     seed: number,
     worldId: WorldThemeId,
     goalMeters = 800,
+    mode: RaceMode = 'normal',
+    cupRound = 1,
   ): Promise<void> {
     if (!this.channel) return;
     await this.channel.send({
       type: 'broadcast',
       event: 'race_start',
-      payload: {seed, worldId, goalMeters, startedAt: Date.now()},
+      payload: {seed, worldId, goalMeters, mode, cupRound, startedAt: Date.now()},
+    });
+  }
+
+  sendSabotage(
+    fromNickname: string,
+    kind: 'fart_cloud' | 'lightning',
+    targetPlayerId?: string,
+  ): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'sabotage',
+      payload: {
+        fromPlayerId: this.myPlayerId,
+        fromNickname,
+        kind,
+        targetPlayerId,
+      } satisfies RaceSabotagePayload,
+    });
+  }
+
+  sendEmote(fromNickname: string, emoji: string): void {
+    if (!this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'emote',
+      payload: {
+        fromPlayerId: this.myPlayerId,
+        fromNickname,
+        emoji,
+      } satisfies RaceEmotePayload,
     });
   }
 

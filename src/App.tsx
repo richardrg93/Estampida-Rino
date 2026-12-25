@@ -66,6 +66,7 @@ import {
   submitOnlineScore,
   type LeaderboardEntry,
   type PublicRoomListing,
+  type RaceMode,
   type RivalTelemetry,
   type RoomMember,
 } from './utils/multiplayer';
@@ -238,6 +239,16 @@ export default function App() {
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [raceWorldChoice, setRaceWorldChoice] = useState<WorldThemeId>('savanna');
   const [raceGoalMeters, setRaceGoalMeters] = useState<number>(800);
+  const [raceMode, setRaceMode] = useState<RaceMode>('normal');
+  const [activeRaceMode, setActiveRaceMode] = useState<RaceMode>('normal');
+  const [activeCupRound, setActiveCupRound] = useState<number>(1);
+  const [sessionWins, setSessionWins] = useState<Record<string, number>>({});
+  const [lightningSlowTrigger, setLightningSlowTrigger] = useState<number>(0);
+  const [lightningCooldown, setLightningCooldown] = useState<number>(0);
+  const [toxicFartBanner, setToxicFartBanner] = useState<string>('');
+  const toxicFartTimerRef = useRef<number | null>(null);
+  const [emoteToast, setEmoteToast] = useState<string>('');
+  const emoteTimerRef = useRef<number | null>(null);
   const [activeRaceGoal, setActiveRaceGoal] = useState<number>(0);
   const [myFinishTimeSec, setMyFinishTimeSec] = useState<number | null>(null);
   const [isLiveRace, setIsLiveRace] = useState(false);
@@ -341,17 +352,24 @@ export default function App() {
       } catch {
         // Ignore storage errors
       }
-      // Bonus fruits for crossing the Multiplayer Finish Line!
-      if (isLiveRace && hud.finishedRace) {
-        const won = liveRivalsSnapshot.every(
-          (r) => !r.finished || (myFinishTimeSec !== null && (r.finishTimeSec ?? 9999) > myFinishTimeSec),
-        );
-        const prize = won ? 25 : 10;
-        setProgress((prev) => {
-          const next = {...prev, fruits: prev.fruits + prize};
-          saveProgress(next);
-          return next;
-        });
+      // Bonus fruits & Session Win Counter for Live Races!
+      if (isLiveRace && liveStandings.length > 0) {
+        const winner = liveStandings[0];
+        if (winner) {
+          setSessionWins((prev) => ({
+            ...prev,
+            [winner.playerId]: (prev[winner.playerId] ?? 0) + 1,
+          }));
+        }
+        if (hud.finishedRace) {
+          const won = winner?.isMe;
+          const prize = won ? 25 : 10;
+          setProgress((prev) => {
+            const next = {...prev, fruits: prev.fruits + prize};
+            saveProgress(next);
+            return next;
+          });
+        }
       }
       // Re-advertise public room as waiting if host finished
       if (isRoomHost && roomCode && lobbyDirRef.current) {
@@ -696,6 +714,8 @@ export default function App() {
     setRoomMembers([]);
     setIsLiveRace(false);
     setActiveRaceGoal(0);
+    setSessionWins({});
+    setActiveCupRound(1);
   }, []);
 
   // Subscribe to live Public Rooms Directory whenever Multiplayer modal is open or hosting a room
@@ -758,17 +778,45 @@ export default function App() {
           setRoomMembers(members);
         },
         onRaceStart: (payload) => {
+          const mode: RaceMode = payload.mode ?? 'normal';
+          setActiveRaceMode(mode);
+          setActiveCupRound(payload.cupRound ?? 1);
+          setLightningCooldown(0);
+          setToxicFartBanner('');
           startRun(1, 0, {
             seed: payload.seed,
             worldId: payload.worldId,
             challenge: null,
             liveRace: true,
-            goalMeters: payload.goalMeters || 800,
+            goalMeters: mode === 'survival' ? 0 : payload.goalMeters || 800,
           });
         },
         onRivalUpdate: (telemetry) => {
           rivalsMapRef.current.set(telemetry.playerId, telemetry);
           setLiveRivalsSnapshot(Array.from(rivalsMapRef.current.values()));
+        },
+        onSabotage: (sab) => {
+          if (sab.kind === 'fart_cloud') {
+            gameAudio.playFartTurbo(false);
+            haptics.hurt();
+            setToxicFartBanner(`💨 ¡${sab.fromNickname} TE TIRÓ UN PEDO TÓXICO!`);
+            if (toxicFartTimerRef.current !== null) window.clearTimeout(toxicFartTimerRef.current);
+            toxicFartTimerRef.current = window.setTimeout(() => {
+              setToxicFartBanner('');
+              toxicFartTimerRef.current = null;
+            }, 1900);
+          } else if (sab.kind === 'lightning') {
+            setLightningSlowTrigger((c) => c + 1);
+          }
+        },
+        onEmote: (em) => {
+          gameAudio.playCrispClick();
+          setEmoteToast(`${em.emoji} ${em.fromNickname}`);
+          if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+          emoteTimerRef.current = window.setTimeout(() => {
+            setEmoteToast('');
+            emoteTimerRef.current = null;
+          }, 2200);
         },
       });
     },
@@ -789,19 +837,77 @@ export default function App() {
     [connectRoom],
   );
 
-  const handleHostStartRace = useCallback(async () => {
-    const room = roomRef.current;
-    if (!room || !room.isHost) return;
-    const seed = generateTrackSeed();
-    await room.broadcastRaceStart(seed, raceWorldChoice, raceGoalMeters);
-    startRun(1, 0, {
-      seed,
-      worldId: raceWorldChoice,
-      challenge: null,
-      liveRace: true,
-      goalMeters: raceGoalMeters,
-    });
-  }, [raceWorldChoice, raceGoalMeters, startRun]);
+  const handleHostStartRace = useCallback(
+    async (cupRoundOverride?: number) => {
+      const room = roomRef.current;
+      if (!room || !room.isHost) return;
+      const seed = generateTrackSeed();
+      const cupWorlds: WorldThemeId[] = ['savanna', 'snow', 'volcano'];
+      const round = cupRoundOverride ?? 1;
+      const world: WorldThemeId =
+        raceMode === 'cup' ? cupWorlds[(round - 1) % cupWorlds.length] : raceWorldChoice;
+      const goal =
+        raceMode === 'survival' ? 0 : raceMode === 'cup' ? 600 : raceGoalMeters;
+      setActiveRaceMode(raceMode);
+      setActiveCupRound(round);
+      setLightningCooldown(0);
+      setToxicFartBanner('');
+      await room.broadcastRaceStart(seed, world, goal, raceMode, round);
+      startRun(1, 0, {
+        seed,
+        worldId: world,
+        challenge: null,
+        liveRace: true,
+        goalMeters: goal,
+      });
+    },
+    [raceMode, raceWorldChoice, raceGoalMeters, startRun],
+  );
+
+  // Tick Lightning sabotage cooldown every second during live races
+  useEffect(() => {
+    if (!isLiveRace || gameState.status !== 'PLAYING' || lightningCooldown <= 0) return;
+    const tid = window.setTimeout(() => setLightningCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(tid);
+  }, [isLiveRace, gameState.status, lightningCooldown]);
+
+  const handleSendEmote = useCallback(
+    (emoji: string) => {
+      if (!roomRef.current) return;
+      gameAudio.playCrispClick();
+      roomRef.current.sendEmote(nickname, emoji);
+      setEmoteToast(`${emoji} ${nickname}`);
+      if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+      emoteTimerRef.current = window.setTimeout(() => {
+        setEmoteToast('');
+        emoteTimerRef.current = null;
+      }, 2000);
+    },
+    [nickname],
+  );
+
+  const handleFireLightning = useCallback(() => {
+    if (!isLiveRace || !roomRef.current || lightningCooldown > 0) return;
+    const leader = liveRivalsSnapshot
+      .filter((r) => !r.ended)
+      .sort((a, b) => b.distance - a.distance)[0];
+    if (!leader) return;
+    setLightningCooldown(14);
+    gameAudio.playPowerupChime();
+    haptics.smash(true);
+    roomRef.current.sendSabotage(nickname, 'lightning', leader.playerId);
+    setEmoteToast(`⚡ ¡RAYO ENVIADO A ${leader.nickname}!`);
+    if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+    emoteTimerRef.current = window.setTimeout(() => {
+      setEmoteToast('');
+      emoteTimerRef.current = null;
+    }, 2200);
+  }, [isLiveRace, lightningCooldown, liveRivalsSnapshot, nickname]);
+
+  const handleFartSabotage = useCallback(() => {
+    if (!isLiveRace || !roomRef.current) return;
+    roomRef.current.sendSabotage(nickname, 'fart_cloud');
+  }, [isLiveRace, nickname]);
 
   const handleLiveTelemetry = useCallback(
     (
@@ -1391,6 +1497,8 @@ export default function App() {
           onArcadeVictory={handleArcadeVictory}
           rivalsRef={isLiveRace ? rivalsMapRef : undefined}
           rivalRoster={rivalRoster}
+          lightningSlowTrigger={lightningSlowTrigger}
+          onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
           onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
           onMissionEvent={handleMissionEvent}
           stampedeDuration={stampedeDuration}
@@ -1566,6 +1674,55 @@ export default function App() {
             )}
           </>
         )}
+
+        {/* Green Toxic Fart Cloud Sabotage Overlay (1.9s hilarious visual prank!) */}
+        {toxicFartBanner && gameState.status === 'PLAYING' && (
+          <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center bg-lime-500/40 backdrop-blur-[2px]">
+            <div className="px-5 py-3 rounded-3xl bg-lime-400/95 text-[#1a2e05] border-4 border-lime-100 text-base sm:text-xl font-black shadow-2xl animate-bounce text-center">
+              {toxicFartBanner}
+            </div>
+          </div>
+        )}
+
+        {/* Live Floating Emote Toast from Rivals or Self */}
+        {emoteToast && (
+          <div className="absolute top-28 left-3 right-3 flex justify-center pointer-events-none z-40">
+            <div className="px-4 py-1.5 rounded-full bg-[#1a0d07]/90 border-2 border-cyan-300 text-white text-sm font-black shadow-xl">
+              {emoteToast}
+            </div>
+          </div>
+        )}
+
+        {/* Compact Live Race Emote + Lightning Sabotage Bar (top-right during race!) */}
+        {isLiveRace &&
+          gameState.status === 'PLAYING' &&
+          !isGameMenuOpen &&
+          !isHowToPlayOpen && (
+            <div className="absolute right-2 top-24 z-30 flex flex-col items-end gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                disabled={lightningCooldown > 0}
+                onClick={handleFireLightning}
+                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer ${
+                  lightningCooldown <= 0
+                    ? 'bg-yellow-400 text-slate-950 border-white animate-pulse'
+                    : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
+                }`}>
+                ⚡ {lightningCooldown <= 0 ? 'RAYO' : `${lightningCooldown}s`}
+              </button>
+              <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
+                {(['😂', '💨', '🔥', '👋'] as const).map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => handleSendEmote(em)}
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 active:scale-90 text-base flex items-center justify-center cursor-pointer">
+                    {em}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
         {/* Celebratory Live World Portal Transition Banner (Option B!) */}
         {portalBanner && (
@@ -2430,6 +2587,9 @@ export default function App() {
           onSelectWorld={setRaceWorldChoice}
           goalMeters={raceGoalMeters}
           onSelectGoalMeters={setRaceGoalMeters}
+          raceMode={raceMode}
+          onSelectRaceMode={setRaceMode}
+          sessionWins={sessionWins}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onStartRace={() => {
@@ -2588,6 +2748,18 @@ export default function App() {
                     Premio de meta: +{liveStandings[0]?.isMe ? 25 : 10} 🍊
                   </div>
                 )}
+                {/* Podium Quick Emotes */}
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  {(['😂', '💨', '🔥', '👋'] as const).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => handleSendEmote(em)}
+                      className="w-8 h-8 rounded-full bg-cyan-900/80 hover:bg-cyan-700 border border-cyan-300/60 text-base flex items-center justify-center cursor-pointer">
+                      {em}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             {isArcadeMode && !isLiveRace && hud.arcadeStageGoal > 0 && (
@@ -2665,18 +2837,38 @@ export default function App() {
 
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               {isLiveRace && roomCode ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsMultiplayerOpen(true);
-                  }}
-                  autoFocus
-                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-base font-black flex items-center justify-center gap-2 border-2 border-cyan-100 cursor-pointer"
-                  style={{fontFamily: THEME.fontDisplay}}>
-                  <Users size={18} />
-                  VOLVER A LA SALA ({roomCode})
-                </button>
+                <div className="w-full space-y-2">
+                  {isRoomHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextRound =
+                          activeRaceMode === 'cup' && activeCupRound < 3
+                            ? activeCupRound + 1
+                            : 1;
+                        void handleHostStartRace(nextRound);
+                      }}
+                      autoFocus
+                      className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-base font-black flex items-center justify-center gap-2 border-2 border-emerald-100 cursor-pointer"
+                      style={{fontFamily: THEME.fontDisplay}}>
+                      <RotateCw size={18} />
+                      {activeRaceMode === 'cup' && activeCupRound < 3
+                        ? `🏆 SIGUIENTE RONDA (${activeCupRound + 1}/3)`
+                        : '🔁 ¡REVANCHA YA!'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setIsMultiplayerOpen(true);
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-sm font-black flex items-center justify-center gap-2 border-2 border-cyan-100 cursor-pointer"
+                    style={{fontFamily: THEME.fontDisplay}}>
+                    <Users size={16} />
+                    VOLVER A LA SALA ({roomCode})
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
