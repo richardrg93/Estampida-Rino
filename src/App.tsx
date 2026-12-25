@@ -27,7 +27,6 @@ import {
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {getConfig, THEME} from './constants';
 import {Game} from './Game';
-import {GameCartoon2D} from './GameCartoon2D';
 import {
   LeaderboardModal,
   MissionsModal,
@@ -1493,95 +1492,51 @@ export default function App() {
         </header>
       )}
 
-      {/* Main Viewport (switches cleanly between 2D Cartoon & 3D Low-Poly with 1 tap!) */}
+      {/* Main 3D World Viewport (2.5D Fusion: always 3D Worlds, toggles characters & objects between 2D Animated & 3D!) */}
       <div className="flex-1 w-full min-h-0 relative overflow-hidden">
-        {visualStyle === '2d' ? (
-          <GameCartoon2D
-            key={`2d-${gameKey}`}
-            gameState={gameState}
-            setGameState={setGameState}
-            gameStateRef={gameStateRef}
-            externalInputRef={sharedInputRef}
-            touchRef={touchRef}
-            isPausedOverlay={
-              isGameMenuOpen ||
-              isHowToPlayOpen ||
-              isShopOpen ||
-              isMultiplayerOpen ||
-              isLeaderboardOpen ||
-              isMissionsOpen
-            }
-            assistOnRef={assistOnRef}
-            bestScoreRef={bestScoreRef}
-            graphicsQuality={graphicsQuality}
-            activeAnimal={progress.equippedAnimal}
-            activeSkin={activeSkin}
-            activeWorld={activeWorld}
-            trackSeed={trackSeed}
-            raceGoalMeters={activeRaceGoal}
-            arcadeMode={isArcadeMode && !isLiveRace}
-            onArcadeWorldAdvance={handleArcadeWorldAdvance}
-            onArcadeVictory={handleArcadeVictory}
-            rivalsRef={isLiveRace ? rivalsMapRef : undefined}
-            rivalRoster={rivalRoster}
-            lightningSlowTrigger={lightningSlowTrigger}
-            onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
-            onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
-            onMissionEvent={handleMissionEvent}
-            stampedeDuration={stampedeDuration}
-            magnetDuration={magnetDuration}
-            fruitFuryGain={fruitFuryGain}
-            reviveTrigger={reviveTrigger}
-            onEarnFruits={handleEarnFruits}
-            onHudUpdate={setHud}
-            onSpawnPopup={handleSpawnPopup}
-            onTogglePause={handleTogglePause}
-            onToggleSfxMute={handleToggleSfx}
-          />
-        ) : (
-          <Game
-            key={`3d-${gameKey}`}
-            gameState={gameState}
-            setGameState={setGameState}
-            gameStateRef={gameStateRef}
-            externalInputRef={sharedInputRef}
-            touchRef={touchRef}
-            isPausedOverlay={
-              isGameMenuOpen ||
-              isHowToPlayOpen ||
-              isShopOpen ||
-              isMultiplayerOpen ||
-              isLeaderboardOpen ||
-              isMissionsOpen
-            }
-            assistOnRef={assistOnRef}
-            bestScoreRef={bestScoreRef}
-            graphicsQuality={graphicsQuality}
-            activeAnimal={progress.equippedAnimal}
-            activeSkin={activeSkin}
-            activeWorld={activeWorld}
-            trackSeed={trackSeed}
-            raceGoalMeters={activeRaceGoal}
-            arcadeMode={isArcadeMode && !isLiveRace}
-            onArcadeWorldAdvance={handleArcadeWorldAdvance}
-            onArcadeVictory={handleArcadeVictory}
-            rivalsRef={isLiveRace ? rivalsMapRef : undefined}
-            rivalRoster={rivalRoster}
-            lightningSlowTrigger={lightningSlowTrigger}
-            onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
-            onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
-            onMissionEvent={handleMissionEvent}
-            stampedeDuration={stampedeDuration}
-            magnetDuration={magnetDuration}
-            fruitFuryGain={fruitFuryGain}
-            reviveTrigger={reviveTrigger}
-            onEarnFruits={handleEarnFruits}
-            onHudUpdate={setHud}
-            onSpawnPopup={handleSpawnPopup}
-            onTogglePause={handleTogglePause}
-            onToggleSfxMute={handleToggleSfx}
-          />
-        )}
+        <Game
+          key={gameKey}
+          gameState={gameState}
+          setGameState={setGameState}
+          gameStateRef={gameStateRef}
+          externalInputRef={sharedInputRef}
+          touchRef={touchRef}
+          isPausedOverlay={
+            isGameMenuOpen ||
+            isHowToPlayOpen ||
+            isShopOpen ||
+            isMultiplayerOpen ||
+            isLeaderboardOpen ||
+            isMissionsOpen
+          }
+          assistOnRef={assistOnRef}
+          bestScoreRef={bestScoreRef}
+          graphicsQuality={graphicsQuality}
+          spriteMode={visualStyle}
+          activeAnimal={progress.equippedAnimal}
+          activeSkin={activeSkin}
+          activeWorld={activeWorld}
+          trackSeed={trackSeed}
+          raceGoalMeters={activeRaceGoal}
+          arcadeMode={isArcadeMode && !isLiveRace}
+          onArcadeWorldAdvance={handleArcadeWorldAdvance}
+          onArcadeVictory={handleArcadeVictory}
+          rivalsRef={isLiveRace ? rivalsMapRef : undefined}
+          rivalRoster={rivalRoster}
+          lightningSlowTrigger={lightningSlowTrigger}
+          onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
+          onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
+          onMissionEvent={handleMissionEvent}
+          stampedeDuration={stampedeDuration}
+          magnetDuration={magnetDuration}
+          fruitFuryGain={fruitFuryGain}
+          reviveTrigger={reviveTrigger}
+          onEarnFruits={handleEarnFruits}
+          onHudUpdate={setHud}
+          onSpawnPopup={handleSpawnPopup}
+          onTogglePause={handleTogglePause}
+          onToggleSfxMute={handleToggleSfx}
+        />
 
         {/* Spatial Floating Impact Popups (+100 / x3 SMASH! / SPEED BOOST!) */}
         {gameState.status === 'PLAYING' &&
@@ -2172,7 +2127,7 @@ export default function App() {
                 type="button"
                 onClick={handleToggleVisualStyle}
                 className="min-h-[48px] px-3 py-2 rounded-xl bg-cyan-500/90 hover:bg-cyan-400 text-slate-950 text-xs sm:text-sm font-black border border-cyan-100 flex items-center justify-center gap-1.5 cursor-pointer">
-                {visualStyle === '2d' ? '🎨 Vista: Dibujo 2D' : '🧊 Vista: 3D'}
+                {visualStyle === '2d' ? '🎨 Objetos: 2D' : '🧊 Objetos: 3D'}
               </button>
               <button
                 type="button"

@@ -23,6 +23,12 @@ import {
   createSeededRng,
   type RhinoAnimRefs,
 } from './components/SavannaModels';
+import {
+  HeroSprite25D,
+  ObstacleSprite25D,
+  PetSprite25D,
+  resolveObstacleSpriteInfo,
+} from './components/Sprite25D';
 import {getConfig, THEME} from './constants';
 import {type InputSnapshot, useInput} from './input';
 import {approach, shapeAxis, type TouchState} from './TouchControls';
@@ -213,6 +219,7 @@ interface SceneProps {
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
   graphicsQuality: 'ultra' | 'low' | 'high';
+  spriteMode?: '2d' | '3d';
   activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
@@ -496,6 +503,7 @@ function Scene({
   assistOnRef,
   bestScoreRef,
   graphicsQuality,
+  spriteMode = '2d',
   activeAnimal,
   activeSkin,
   activeWorld,
@@ -2845,27 +2853,37 @@ function Scene({
       ))}
 
       {/* Active color-coded obstacles, destructibles, gauntlets, ramps & golden fruits */}
-      {obstaclesState.map((obs) => (
-        <group
-          key={obs.id}
-          ref={(el) => {
-            if (el) obstacleRefs.current.set(obs.id, el);
-            else obstacleRefs.current.delete(obs.id);
-          }}
-          position={[obs.x, obs.y, obs.z]}>
-          <ObstacleMesh
-            kind={obs.kind}
-            fruitKind={obs.fruitKind}
-            world={activeWorld}
-            scale={obs.scale}
-            innerRotY={obs.rotY}
-            hasCampfire={obs.hasCampfire}
-            campfireSide={obs.campfireSide}
-            nightFactorRef={nightFactorRef}
-            highSpeedRef={highSpeedRef}
-          />
-        </group>
-      ))}
+      {obstaclesState.map((obs) => {
+        const spInfo =
+          spriteMode === '2d'
+            ? resolveObstacleSpriteInfo(obs.kind, activeWorld, obs.fruitKind)
+            : null;
+        return (
+          <group
+            key={obs.id}
+            ref={(el) => {
+              if (el) obstacleRefs.current.set(obs.id, el);
+              else obstacleRefs.current.delete(obs.id);
+            }}
+            position={[obs.x, obs.y, obs.z]}>
+            {spInfo ? (
+              <ObstacleSprite25D info={spInfo} scale={obs.scale} />
+            ) : (
+              <ObstacleMesh
+                kind={obs.kind}
+                fruitKind={obs.fruitKind}
+                world={activeWorld}
+                scale={obs.scale}
+                innerRotY={obs.rotY}
+                hasCampfire={obs.hasCampfire}
+                campfireSide={obs.campfireSide}
+                nightFactorRef={nightFactorRef}
+                highSpeedRef={highSpeedRef}
+              />
+            )}
+          </group>
+        );
+      })}
 
       {/* Expanding dust shockwave ring on jump landing */}
       <mesh
@@ -2892,13 +2910,21 @@ function Scene({
         <meshBasicMaterial color="#3d220e" transparent opacity={0.48} depthWrite={false} />
       </mesh>
 
-      {/* Player low-poly Hero (Rhino / Wolf / T-Rex / Triceratops / Stegosaurus / Lion) */}
-      <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
+      {/* Player Hero (2.5D Animated Illustrated Sprite OR classic 3D model inside the 3D world!) */}
+      {spriteMode === '2d' ? (
+        <HeroSprite25D animRefs={rhinoAnimRefs} animal={activeAnimal} />
+      ) : (
+        <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
+      )}
 
-      {/* Cute floating 3D Mini-Companion Pet widening fruit pickup! */}
-      <MiniCompanionPet playerPosRef={simRef} />
+      {/* Adorable Flying Companion Pet (2D illustrated bird OR 3D bird!) */}
+      {spriteMode === '2d' ? (
+        <PetSprite25D playerPosRef={simRef} />
+      ) : (
+        <MiniCompanionPet playerPosRef={simRef} />
+      )}
 
-      {/* Live Multiplayer Rival 3D Animals racing alongside on the exact same seeded track! */}
+      {/* Live Multiplayer Rival Animals racing alongside on the exact same seeded track! */}
       {rivalsRef &&
         rivalRoster.map((rival) => (
           <RivalRhinoSlot
@@ -2906,6 +2932,7 @@ function Scene({
             playerId={rival.playerId}
             skin={getSkinById(rival.skinId)}
             animal={rival.animalId ?? 'rhino'}
+            spriteMode={spriteMode}
             rivalsRef={rivalsRef}
             playerDistRef={simRef}
           />
@@ -2957,12 +2984,14 @@ function RivalRhinoSlot({
   playerId,
   skin,
   animal,
+  spriteMode = '2d',
   rivalsRef,
   playerDistRef,
 }: {
   playerId: string;
   skin: RhinoSkinDef;
   animal: AnimalId;
+  spriteMode?: '2d' | '3d';
   rivalsRef: MutableRefObject<Map<string, RivalTelemetry>>;
   playerDistRef: MutableRefObject<{distance: number}>;
 }) {
@@ -3048,7 +3077,11 @@ function RivalRhinoSlot({
 
   return (
     <group>
-      <RhinoModel animRefs={animRefs} skin={skin} animal={animal} />
+      {spriteMode === '2d' ? (
+        <HeroSprite25D animRefs={animRefs} animal={animal} />
+      ) : (
+        <RhinoModel animRefs={animRefs} skin={skin} animal={animal} />
+      )}
       <mesh ref={markerRef} visible={false}>
         <octahedronGeometry args={[0.35, 0]} />
         <meshBasicMaterial color="#38bdf8" toneMapped={false} />
@@ -3318,6 +3351,7 @@ export function Game({
   assistOnRef,
   bestScoreRef,
   graphicsQuality,
+  spriteMode = '2d',
   activeAnimal,
   activeSkin,
   activeWorld,
@@ -3351,6 +3385,7 @@ export function Game({
   assistOnRef: MutableRefObject<boolean>;
   bestScoreRef: MutableRefObject<number>;
   graphicsQuality: 'ultra' | 'low' | 'high';
+  spriteMode?: '2d' | '3d';
   activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
@@ -3478,6 +3513,7 @@ export function Game({
                 assistOnRef={assistOnRef}
                 bestScoreRef={bestScoreRef}
                 graphicsQuality={graphicsQuality}
+                spriteMode={spriteMode}
                 activeAnimal={activeAnimal}
                 activeSkin={activeSkin}
                 activeWorld={activeWorld}
