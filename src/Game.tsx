@@ -41,6 +41,7 @@ import type {RivalTelemetry} from './utils/multiplayer';
 import {
   ARCADE_STAGES,
   getSkinById,
+  isPupVehicle,
   type AnimalId,
   type RhinoSkinDef,
   type RhinoSkinId,
@@ -625,7 +626,7 @@ function Scene({
     earR: null,
     tail: null,
     aura: null,
-    fartPuff: null,
+    nitroFlame: null,
     hornMain: null,
     hornSmall: null,
     bodyMat: null,
@@ -715,9 +716,13 @@ function Scene({
     speed: getConfig('baseSpeed'),
     distance: 0,
     scoreFloat: 0,
-    hearts: getConfig('startingLives') + (activeAnimal === 'rhino' ? 1 : 0),
-    maxHearts: getConfig('startingLives') + (activeAnimal === 'rhino' ? 1 : 0),
-    shieldActive: activeAnimal === 'stego',
+    hearts:
+      getConfig('startingLives') +
+      (activeAnimal === 'rhino' || activeAnimal === 'pup_aqua' ? 1 : 0),
+    maxHearts:
+      getConfig('startingLives') +
+      (activeAnimal === 'rhino' || activeAnimal === 'pup_aqua' ? 1 : 0),
+    shieldActive: activeAnimal === 'stego' || activeAnimal === 'pup_fire',
     finishedRace: false,
     flipping: false,
     flipAngle: 0,
@@ -1433,15 +1438,15 @@ function Scene({
       s.fartVisualTimer = Math.max(0, s.fartVisualTimer - dt);
       s.fartPuffEmitTimer -= dt;
       if (s.fartPuffEmitTimer <= 0) {
-        s.fartPuffEmitTimer = 0.09;
+        s.fartPuffEmitTimer = 0.08;
         spawnDust(
-          s.rhinoX + (Math.random() - 0.5) * 0.45,
-          s.rhinoY + 0.95,
+          s.rhinoX + (Math.random() - 0.5) * 0.4,
+          s.rhinoY + 0.8,
           s.reverseActive ? -1.45 : 1.55,
           4,
-          Math.random() > 0.4 ? '#84cc16' : '#a3e635',
-          1.45,
-          1.3,
+          Math.random() > 0.45 ? '#38bdf8' : '#f97316',
+          1.55,
+          1.2,
         );
       }
     }
@@ -1498,28 +1503,31 @@ function Scene({
       1.25,
     );
 
-    const scoreMult = (activeAnimal === 'lion' ? 1.2 : 1.0) * (s.reverseActive ? 1.25 : 1.0);
-    const furyMult = activeAnimal === 'triceratops' ? 1.25 : 1.0;
+    const scoreMult =
+      (activeAnimal === 'lion' || activeAnimal === 'pup_eco' ? 1.2 : 1.0) *
+      (s.reverseActive ? 1.25 : 1.0);
+    const furyMult =
+      activeAnimal === 'triceratops' || activeAnimal === 'pup_builder' ? 1.25 : 1.0;
 
-    // 💨 TURBO PEDO! Full 100% Fury = MEGA TURBO PEDO (Stampede) OR Quick Pedo-Dash every 7s!
+    // 🚀 ROCKET NITRO TURBO! Full 100% Fury = MEGA NITRO (Stampede) OR Quick Nitro Dash every 7s!
     if (activeRun && stampedePressed && !s.stampedeActive) {
       if (s.fury >= 100) {
         s.stampedeActive = true;
         s.stampedeTimer = stampedeDuration;
-        s.fartVisualTimer = 2.4;
+        s.fartVisualTimer = 2.6;
         s.fartPuffEmitTimer = 0;
         s.fury = 100;
         s.shakeTime = 0.38;
         s.shakeAmp = 0.46;
-        pushToast('💨 ¡TURBO PEDO! ¡ESTAMPIDA!', 'gold');
-        emitWorldPopup(s.rhinoX, s.rhinoY + 2.7, 0, '💨 ¡PRRRRT! TURBO', 'gold', '¡INVENCIBLE!');
-        gameAudio.playFartTurbo(true);
+        pushToast('🚀 ¡MEGA NITRO! ¡ESTAMPIDA!', 'gold');
+        emitWorldPopup(s.rhinoX, s.rhinoY + 2.7, 0, '🚀 ¡MEGA NITRO!', 'gold', '¡INVENCIBLE!');
+        gameAudio.playNitroBoost(true);
         gameAudio.playPowerupChime();
         haptics.stampede();
         onFartSabotage?.();
         onMissionEvent?.('stampede', 1);
-        spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.6, 22, '#84cc16', 1.95, 1.55);
-        spawnDust(s.rhinoX, 0.2, 0.8, 12, '#ffcf3d', 1.85, 1.25);
+        spawnDust(s.rhinoX, s.rhinoY + 0.85, 1.6, 22, '#38bdf8', 2.0, 1.45);
+        spawnDust(s.rhinoX, 0.2, 0.8, 12, '#f97316', 1.85, 1.25);
         pushHud('');
       } else if (s.fartDashCooldown <= 0) {
         s.fartDashCooldown = 7.0;
@@ -1529,12 +1537,12 @@ function Scene({
         s.surgeTimer = Math.max(s.surgeTimer, 1.35);
         s.shakeTime = Math.max(s.shakeTime, 0.2);
         s.shakeAmp = Math.max(s.shakeAmp, 0.28);
-        pushToast('💨 ¡PEDO TURBO!', 'gold');
-        emitWorldPopup(s.rhinoX, s.rhinoY + 2.4, 0, '💨 ¡PRRRT!', 'surge', '¡TURBO IMPULSO!');
-        gameAudio.playFartTurbo(false);
+        pushToast('🔥 ¡NITRO TURBO!', 'gold');
+        emitWorldPopup(s.rhinoX, s.rhinoY + 2.4, 0, '🔥 ¡NITRO!', 'surge', '¡TURBO IMPULSO!');
+        gameAudio.playNitroBoost(false);
         haptics.smash(false);
         onFartSabotage?.();
-        spawnDust(s.rhinoX, s.rhinoY + 0.9, 1.5, 16, '#84cc16', 1.75, 1.35);
+        spawnDust(s.rhinoX, s.rhinoY + 0.85, 1.5, 16, '#38bdf8', 1.75, 1.3);
         pushHud('');
       }
     }
@@ -1566,9 +1574,9 @@ function Scene({
       s.invulnTimer = Math.max(0, s.invulnTimer - dt);
     }
 
-    // Snappy lateral steering clamped inside dirt corridor (Wolf perk: +25% faster steering!)
+    // Snappy lateral steering clamped inside dirt corridor (Wolf / Police Pup perk: +25% faster steering!)
     const maxLatX = getConfig('corridorHalfWidth') - 0.85;
-    const steerBoost = activeAnimal === 'wolf' ? 1.25 : 1.0;
+    const steerBoost = activeAnimal === 'wolf' || activeAnimal === 'pup_police' ? 1.25 : 1.0;
     s.rhinoX = THREE.MathUtils.clamp(
       s.rhinoX + s.steerSmoothed * getConfig('lateralSpeed') * steerBoost * dt,
       -maxLatX,
@@ -1590,8 +1598,10 @@ function Scene({
     }
 
     if (s.jumpBuffer > 0 && s.coyoteTimer > 0 && activeRun) {
-      // T-Rex perk: +14% higher jump!
-      s.rhinoVy = getConfig('jumpVelocity') * (activeAnimal === 'trex' ? 1.14 : 1.0);
+      // T-Rex / Pilot Pup perk: +14% higher jump!
+      s.rhinoVy =
+        getConfig('jumpVelocity') *
+        (activeAnimal === 'trex' || activeAnimal === 'pup_pilot' ? 1.14 : 1.0);
       s.grounded = false;
       s.coyoteTimer = 0;
       s.jumpBuffer = 0;
@@ -1645,8 +1655,8 @@ function Scene({
         // Heavy billowing savanna dust burst on jump landing
         spawnDust(s.rhinoX, 0.08, 0.2, 22, '#e8be85', 1.65 * impactScale, 1.55);
         spawnDust(s.rhinoX, 0.05, 0.1, 8, '#c99357', 2.0, 1.2);
-        // T-Rex Seismic Stomp perk: landing shatters nearby destructibles!
-        if (activeAnimal === 'trex' && activeRun) {
+        // T-Rex / Pilot Pup Seismic Stomp perk: landing shatters nearby destructibles!
+        if ((activeAnimal === 'trex' || activeAnimal === 'pup_pilot') && activeRun) {
           let stomped = 0;
           for (const obs of obstaclesDataRef.current) {
             if (!obs.smashed && isDestructible(obs.kind)) {
@@ -2972,7 +2982,7 @@ function RivalRhinoSlot({
     bodyMat: null,
     darkMat: null,
     aura: null,
-    fartPuff: null,
+    nitroFlame: null,
     light: null,
   });
   const markerRef = useRef<THREE.Mesh>(null);
@@ -3018,11 +3028,11 @@ function RivalRhinoSlot({
     if (r.legFR) r.legFR.rotation.x = -sw;
     if (r.legBL) r.legBL.rotation.x = -sw;
     if (r.aura) r.aura.visible = data.stampede;
-    if (r.fartPuff) {
-      r.fartPuff.visible = Boolean(data.farting);
+    if (r.nitroFlame) {
+      r.nitroFlame.visible = Boolean(data.farting);
       if (data.farting) {
-        const sc = 0.9 + Math.sin(t * 22) * 0.25;
-        r.fartPuff.scale.set(sc, sc, sc);
+        const sc = 0.9 + Math.sin(t * 26) * 0.25;
+        r.nitroFlame.scale.set(sc, sc, sc * 1.2);
       }
     }
 
@@ -3048,6 +3058,22 @@ function RivalRhinoSlot({
 }
 
 function getAnimalBaseColors(animal: AnimalId, skin: RhinoSkinDef): {body: string; dark: string} {
+  if (isPupVehicle(animal)) {
+    switch (animal) {
+      case 'pup_police':
+        return {body: '#1d4ed8', dark: '#1e3a8a'};
+      case 'pup_fire':
+        return {body: '#dc2626', dark: '#991b1b'};
+      case 'pup_pilot':
+        return {body: '#ec4899', dark: '#9d174d'};
+      case 'pup_builder':
+        return {body: '#f59e0b', dark: '#1e293b'};
+      case 'pup_eco':
+        return {body: '#16a34a', dark: '#14532d'};
+      default:
+        return {body: '#ea580c', dark: '#1e293b'};
+    }
+  }
   if (skin.id !== 'classic' || animal === 'rhino') {
     return {body: skin.body, dark: skin.dark};
   }
@@ -3062,6 +3088,8 @@ function getAnimalBaseColors(animal: AnimalId, skin: RhinoSkinDef): {body: strin
       return {body: '#0369a1', dark: '#1e3a8a'};
     case 'lion':
       return {body: '#d97706', dark: '#78350f'};
+    default:
+      return {body: skin.body, dark: skin.dark};
   }
 }
 
@@ -3117,16 +3145,29 @@ function updateRhinoVisuals(
         : -0.06 + Math.sin(s.stridePhase * 2) * 0.04;
   }
 
-  const swingAmp = s.grounded ? (activeRun ? 0.72 : 0.42) : 0.35;
-  const sw = Math.sin(s.stridePhase) * swingAmp;
-  if (r.legFL) r.legFL.rotation.x = sw;
-  if (r.legBR) r.legBR.rotation.x = sw;
-  if (r.legFR) r.legFR.rotation.x = -sw;
-  if (r.legBL) r.legBL.rotation.x = -sw;
+  if (isPupVehicle(animal)) {
+    // Spin rescue vehicle wheels continuously + spin helicopter rotor / hovercraft fan!
+    const wheelSpin = -s.stridePhase * 1.4;
+    if (r.legFL) r.legFL.rotation.x = wheelSpin;
+    if (r.legFR) r.legFR.rotation.x = wheelSpin;
+    if (r.legBL) r.legBL.rotation.x = wheelSpin;
+    if (r.legBR) r.legBR.rotation.x = wheelSpin;
+    if (r.tail) {
+      if (animal === 'pup_pilot') r.tail.rotation.y = tClock * 18;
+      else r.tail.rotation.z = tClock * 18;
+    }
+  } else {
+    const swingAmp = s.grounded ? (activeRun ? 0.72 : 0.42) : 0.35;
+    const sw = Math.sin(s.stridePhase) * swingAmp;
+    if (r.legFL) r.legFL.rotation.x = sw;
+    if (r.legBR) r.legBR.rotation.x = sw;
+    if (r.legFR) r.legFR.rotation.x = -sw;
+    if (r.legBL) r.legBL.rotation.x = -sw;
+    if (r.tail) r.tail.rotation.z = Math.sin(tClock * 12) * 0.28;
+  }
 
   if (r.earL) r.earL.rotation.z = Math.sin(tClock * 9) * 0.08;
   if (r.earR) r.earR.rotation.z = -Math.sin(tClock * 9 + 1) * 0.08;
-  if (r.tail) r.tail.rotation.z = Math.sin(tClock * 12) * 0.28;
 
   if (r.hornMain) {
     r.hornMain.emissiveIntensity = s.stampedeActive
@@ -3164,13 +3205,13 @@ function updateRhinoVisuals(
       r.aura.scale.set(pulse, pulse, pulse * 1.15);
     }
   }
-  if (r.fartPuff) {
-    const showFart = s.fartVisualTimer > 0;
-    r.fartPuff.visible = showFart;
-    if (showFart) {
-      const fPulse = 0.85 + Math.sin(tClock * 24) * 0.28;
-      r.fartPuff.scale.set(fPulse, fPulse, fPulse * 1.2);
-      r.fartPuff.rotation.z = tClock * 5;
+  if (r.nitroFlame) {
+    const showNitro = s.fartVisualTimer > 0 || s.stampedeActive;
+    r.nitroFlame.visible = showNitro;
+    if (showNitro) {
+      const fPulse = 0.85 + Math.sin(tClock * 28) * 0.28;
+      r.nitroFlame.scale.set(fPulse, fPulse, fPulse * 1.25);
+      r.nitroFlame.rotation.z = tClock * 10;
     }
   }
   if (r.light) {

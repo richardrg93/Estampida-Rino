@@ -1232,59 +1232,46 @@ class GameAudio {
     });
   }
 
-  /** Hilarious synthesized cartoon fart sound for Turbo / Stampede boost! */
-  playFartTurbo(mega = true) {
+  /** Heroic arcade Rocket / Nitro Turbo jet boost SFX! */
+  playNitroBoost(mega = true) {
     const b = this.begin();
     if (!b) return;
     const {ctx, out, now} = b;
-    const dur = mega ? 0.55 : 0.32;
-    const v = this.vary(0.08);
+    const dur = mega ? 0.52 : 0.3;
+    const v = this.vary(0.06);
 
-    // Raspy fluttering sawtooth bass
+    // Rising turbine synth sweep
     const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
     const g = ctx.createGain();
-
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime((mega ? 105 : 130) * v, now);
-    osc.frequency.exponentialRampToValueAtTime((mega ? 46 : 62) * v, now + dur);
+    osc.frequency.setValueAtTime((mega ? 180 : 220) * v, now);
+    osc.frequency.exponentialRampToValueAtTime((mega ? 980 : 760) * v, now + dur);
 
-    lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(mega ? 28 : 34, now);
-    lfoGain.gain.setValueAtTime(mega ? 26 : 20, now);
-    lfo.connect(lfoGain);
-    lfoGain.connect(osc.frequency);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(mega ? 620 : 520, now);
-    filter.frequency.exponentialRampToValueAtTime(160, now + dur);
-    filter.Q.setValueAtTime(4.5, now);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(500, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + dur);
+    filter.Q.setValueAtTime(1.8, now);
 
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(mega ? 0.34 : 0.25, now + 0.03);
+    g.gain.linearRampToValueAtTime(mega ? 0.24 : 0.18, now + 0.04);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     osc.connect(filter);
     filter.connect(g);
     g.connect(out);
-
     osc.start(now);
-    lfo.start(now);
     osc.stop(now + dur + 0.03);
-    lfo.stop(now + dur + 0.03);
 
-    // Bubbly puff noise tail
-    this.noiseBurst(b, now + 0.02, {
-      dur: dur * 0.85,
-      gain: mega ? 0.16 : 0.11,
-      from: 420,
-      to: 95,
+    // Rocket jet afterburner whoosh
+    this.noiseBurst(b, now, {
+      dur: dur * 0.9,
+      gain: mega ? 0.2 : 0.14,
+      from: 2400,
+      to: 480,
     });
     if (mega) {
-      // Comical high squeak accent at the start
-      this.blip(b, now, {type: 'triangle', freq: 210 * v, freqTo: 95 * v, dur: 0.12, gain: 0.14});
+      this.blip(b, now + 0.05, {type: 'triangle', freq: 523.25 * v, freqTo: 1046.5 * v, dur: 0.2, gain: 0.14});
     }
   }
 

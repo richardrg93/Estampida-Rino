@@ -492,13 +492,15 @@ export default function App() {
       }
 
       const startHearts =
-        getConfig('startingLives') + (progress.equippedAnimal === 'rhino' ? 1 : 0);
+        getConfig('startingLives') +
+        (progress.equippedAnimal === 'rhino' || progress.equippedAnimal === 'pup_aqua' ? 1 : 0);
       setHud({
         ...INITIAL_HUD,
         bestScore: bestScoreRef.current,
         hearts: startHearts,
         maxHearts: startHearts,
-        shieldActive: progress.equippedAnimal === 'stego',
+        shieldActive:
+          progress.equippedAnimal === 'stego' || progress.equippedAnimal === 'pup_fire',
       });
       Object.assign(sharedInputRef.current, createInitialInputSnapshot());
       setGameState((prev) => ({
@@ -797,9 +799,9 @@ export default function App() {
         },
         onSabotage: (sab) => {
           if (sab.kind === 'fart_cloud') {
-            gameAudio.playFartTurbo(false);
+            gameAudio.playNitroBoost(false);
             haptics.hurt();
-            setToxicFartBanner(`💨 ¡${sab.fromNickname} TE TIRÓ UN PEDO TÓXICO!`);
+            setToxicFartBanner(`🫧 ¡${sab.fromNickname} LANZÓ TORMENTA DE BURBUJAS!`);
             if (toxicFartTimerRef.current !== null) window.clearTimeout(toxicFartTimerRef.current);
             toxicFartTimerRef.current = window.setTimeout(() => {
               setToxicFartBanner('');
@@ -1675,10 +1677,10 @@ export default function App() {
           </>
         )}
 
-        {/* Green Toxic Fart Cloud Sabotage Overlay (1.9s hilarious visual prank!) */}
+        {/* Colorful Bubble Storm Sabotage Overlay (1.9s family-friendly prank!) */}
         {toxicFartBanner && gameState.status === 'PLAYING' && (
-          <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center bg-lime-500/40 backdrop-blur-[2px]">
-            <div className="px-5 py-3 rounded-3xl bg-lime-400/95 text-[#1a2e05] border-4 border-lime-100 text-base sm:text-xl font-black shadow-2xl animate-bounce text-center">
+          <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center bg-cyan-400/35 backdrop-blur-[2px]">
+            <div className="px-5 py-3 rounded-3xl bg-gradient-to-r from-cyan-400 via-sky-300 to-fuchsia-400 text-slate-950 border-4 border-white text-base sm:text-xl font-black shadow-2xl animate-bounce text-center">
               {toxicFartBanner}
             </div>
           </div>
@@ -1711,7 +1713,7 @@ export default function App() {
                 ⚡ {lightningCooldown <= 0 ? 'RAYO' : `${lightningCooldown}s`}
               </button>
               <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
-                {(['😂', '💨', '🔥', '👋'] as const).map((em) => (
+                {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
                   <button
                     key={em}
                     type="button"
@@ -1811,23 +1813,23 @@ export default function App() {
               <TapButton
                 touch={touchRef}
                 name="stampede"
-                ariaLabel="Turbo Pedo / Estampida"
+                ariaLabel="Nitro Turbo / Estampida"
                 testId="mobile-stampede"
                 className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 font-black text-[10px] leading-tight shrink-0 flex-col ${
                   furyFull || hud.stampedeActive
-                    ? 'bg-lime-400 border-yellow-100 text-[#1a2e05] shadow-[0_0_18px_rgba(163,230,53,0.95)] animate-pulse'
+                    ? 'bg-gradient-to-br from-orange-400 to-amber-300 border-yellow-100 text-[#2e180c] shadow-[0_0_18px_rgba(251,146,60,0.95)] animate-pulse'
                     : hud.fartDashCooldown <= 0
-                      ? 'bg-lime-600/85 border-lime-200 text-white shadow-[0_0_12px_rgba(132,204,22,0.7)]'
+                      ? 'bg-gradient-to-br from-sky-500 to-cyan-400 border-cyan-100 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.8)]'
                       : 'bg-[#2e180c]/60 border-amber-300/60 text-amber-200'
                 }`}>
-                <span className="text-base leading-none">💨</span>
+                <span className="text-base leading-none">{furyFull || hud.stampedeActive ? '🚀' : '🔥'}</span>
                 <span>
                   {hud.stampedeActive
                     ? 'ON'
                     : furyFull
                       ? '¡MEGA!'
                       : hud.fartDashCooldown <= 0
-                        ? 'PEDO'
+                        ? 'NITRO'
                         : `${hud.fartDashCooldown}s`}
                 </span>
               </TapButton>
@@ -2750,7 +2752,7 @@ export default function App() {
                 )}
                 {/* Podium Quick Emotes */}
                 <div className="flex items-center justify-center gap-2 pt-1">
-                  {(['😂', '💨', '🔥', '👋'] as const).map((em) => (
+                  {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
                     <button
                       key={em}
                       type="button"

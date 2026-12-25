@@ -487,7 +487,17 @@ export type AnimalId =
   | 'trex'
   | 'triceratops'
   | 'stego'
-  | 'lion';
+  | 'lion'
+  | 'pup_police'
+  | 'pup_fire'
+  | 'pup_pilot'
+  | 'pup_builder'
+  | 'pup_eco'
+  | 'pup_aqua';
+
+export function isPupVehicle(id: AnimalId): boolean {
+  return id.startsWith('pup_');
+}
 
 export interface AnimalDef {
   readonly id: AnimalId;
@@ -554,6 +564,60 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
     emoji: '🦁',
     previewBg: 'linear-gradient(135deg, #d97706 0%, #92400e 60%, #fde047 100%)',
   },
+  {
+    id: 'pup_police',
+    name: 'Cachorro Policía',
+    subtitle: 'Patrullero azul con baliza ¡GRATIS!',
+    perk: '🚔 Giros +25% más rápidos',
+    price: 0,
+    emoji: '🚔',
+    previewBg: 'linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 60%, #38bdf8 100%)',
+  },
+  {
+    id: 'pup_fire',
+    name: 'Cachorro Bombero',
+    subtitle: 'Camión de bomberos rojo ¡GRATIS!',
+    perk: '🚒 Empieza con 1 escudo gratis',
+    price: 0,
+    emoji: '🚒',
+    previewBg: 'linear-gradient(135deg, #dc2626 0%, #991b1b 60%, #f8fafc 100%)',
+  },
+  {
+    id: 'pup_pilot',
+    name: 'Cachorro Piloto',
+    subtitle: 'Helicóptero rosa con hélice ¡GRATIS!',
+    perk: '🚁 Salto alto + pisotón aéreo',
+    price: 0,
+    emoji: '🚁',
+    previewBg: 'linear-gradient(135deg, #ec4899 0%, #db2777 60%, #fbcfe8 100%)',
+  },
+  {
+    id: 'pup_builder',
+    name: 'Cachorro Constructor',
+    subtitle: 'Excavadora amarilla de obra ¡GRATIS!',
+    perk: '🚧 +25% más Furia al romper',
+    price: 0,
+    emoji: '🚧',
+    previewBg: 'linear-gradient(135deg, #f59e0b 0%, #d97706 60%, #1e293b 100%)',
+  },
+  {
+    id: 'pup_eco',
+    name: 'Cachorro Eco',
+    subtitle: 'Camión verde de reciclaje ¡GRATIS!',
+    perk: '♻️ +20% puntaje en todo',
+    price: 0,
+    emoji: '♻️',
+    previewBg: 'linear-gradient(135deg, #16a34a 0%, #15803d 60%, #86efac 100%)',
+  },
+  {
+    id: 'pup_aqua',
+    name: 'Cachorro Acuático',
+    subtitle: 'Aerodeslizador naranja ¡GRATIS!',
+    perk: '🌊 +1 vida extra (6 corazones)',
+    price: 0,
+    emoji: '🌊',
+    previewBg: 'linear-gradient(135deg, #ea580c 0%, #c2410c 60%, #38bdf8 100%)',
+  },
 ];
 
 export interface PlayerProgress {
@@ -569,9 +633,21 @@ export interface PlayerProgress {
 
 const STORAGE_KEY = 'rhino_stampede_progress_v1';
 
+const DEFAULT_FREE_ANIMALS: AnimalId[] = [
+  'rhino',
+  'wolf',
+  'trex',
+  'pup_police',
+  'pup_fire',
+  'pup_pilot',
+  'pup_builder',
+  'pup_eco',
+  'pup_aqua',
+];
+
 const DEFAULT_PROGRESS: PlayerProgress = {
   fruits: 0,
-  ownedAnimals: ['rhino', 'wolf', 'trex'],
+  ownedAnimals: [...DEFAULT_FREE_ANIMALS],
   equippedAnimal: 'rhino',
   ownedSkins: ['classic', 'spider'],
   equippedSkin: 'classic',
@@ -596,7 +672,7 @@ export function loadProgress(): PlayerProgress {
         upgrades: {...DEFAULT_PROGRESS.upgrades},
       };
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
-    const ownedAnimalSet = new Set<AnimalId>(['rhino', 'wolf', 'trex']);
+    const ownedAnimalSet = new Set<AnimalId>(DEFAULT_FREE_ANIMALS);
     if (Array.isArray(parsed.ownedAnimals)) {
       for (const a of parsed.ownedAnimals) {
         if (ANIMAL_CATALOG.some((k) => k.id === a)) ownedAnimalSet.add(a);

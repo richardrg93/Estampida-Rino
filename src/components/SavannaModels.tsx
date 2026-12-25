@@ -6,6 +6,7 @@ import type {FruitVariant, ObstacleKind} from '../types';
 import {
   getSkinById,
   getWorldById,
+  isPupVehicle,
   type AnimalId,
   type RhinoSkinDef,
   type WorldThemeDef,
@@ -309,7 +310,7 @@ export interface RhinoAnimRefs {
   earR: THREE.Group | null;
   tail: THREE.Group | null;
   aura: THREE.Mesh | null;
-  fartPuff: THREE.Group | null;
+  nitroFlame: THREE.Group | null;
   hornMain: THREE.MeshStandardMaterial | null;
   hornSmall: THREE.MeshStandardMaterial | null;
   bodyMat: THREE.MeshStandardMaterial | null;
@@ -337,12 +338,22 @@ export function RhinoModel({
     };
   const isSpider = skin.id === 'spider';
 
+  if (isPupVehicle(animal)) {
+    return (
+      <RescuePupVehicleModel
+        animRefs={animRefs}
+        skin={skin}
+        animal={animal}
+      />
+    );
+  }
+
   if (animal !== 'rhino') {
     return (
       <AltAnimalModel
         animRefs={animRefs}
         skin={skin}
-        animal={animal}
+        animal={animal as 'wolf' | 'trex' | 'triceratops' | 'stego' | 'lion'}
       />
     );
   }
@@ -641,19 +652,19 @@ export function RhinoModel({
         />
       </mesh>
 
-      {/* Hilarious Green Cartoon Turbo-Fart Cloud behind the tail! */}
-      <group ref={setRef('fartPuff')} position={[0, 1.15, 1.85]} visible={false}>
-        <mesh position={[0, 0, 0]}>
-          <dodecahedronGeometry args={[0.72, 0]} />
-          <meshBasicMaterial color="#84cc16" transparent opacity={0.86} toneMapped={false} />
+      {/* Blazing Rocket Nitro Turbo Flame Jet behind the runner! */}
+      <group ref={setRef('nitroFlame')} position={[0, 1.05, 1.85]} visible={false}>
+        <mesh position={[0, 0, 0.35]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.58, 1.75, 6]} />
+          <meshBasicMaterial color="#f97316" transparent opacity={0.9} toneMapped={false} />
         </mesh>
-        <mesh position={[-0.52, 0.24, 0.42]}>
-          <dodecahedronGeometry args={[0.48, 0]} />
-          <meshBasicMaterial color="#a3e635" transparent opacity={0.78} toneMapped={false} />
+        <mesh position={[0, 0, 0.25]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.36, 1.35, 6]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} toneMapped={false} />
         </mesh>
-        <mesh position={[0.48, -0.14, 0.56]}>
-          <dodecahedronGeometry args={[0.52, 0]} />
-          <meshBasicMaterial color="#4ade80" transparent opacity={0.74} toneMapped={false} />
+        <mesh position={[0, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.2, 0.85, 6]} />
+          <meshBasicMaterial color="#ffffff" toneMapped={false} />
         </mesh>
       </group>
 
@@ -677,7 +688,7 @@ function AltAnimalModel({
 }: {
   animRefs: React.MutableRefObject<RhinoAnimRefs>;
   skin: RhinoSkinDef;
-  animal: Exclude<AnimalId, 'rhino'>;
+  animal: 'wolf' | 'trex' | 'triceratops' | 'stego' | 'lion';
 }) {
   const setRef =
     <K extends keyof RhinoAnimRefs>(key: K) =>
@@ -1038,19 +1049,377 @@ function AltAnimalModel({
         />
       </mesh>
 
-      {/* Hilarious Green Cartoon Turbo-Fart Cloud behind the tail! */}
-      <group ref={setRef('fartPuff')} position={[0, 1.12, 1.85]} visible={false}>
-        <mesh position={[0, 0, 0]}>
-          <dodecahedronGeometry args={[0.72, 0]} />
-          <meshBasicMaterial color="#84cc16" transparent opacity={0.86} toneMapped={false} />
+      {/* Blazing Rocket Nitro Turbo Flame Jet behind the animal! */}
+      <group ref={setRef('nitroFlame')} position={[0, 1.05, 1.85]} visible={false}>
+        <mesh position={[0, 0, 0.35]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.58, 1.75, 6]} />
+          <meshBasicMaterial color="#f97316" transparent opacity={0.9} toneMapped={false} />
         </mesh>
-        <mesh position={[-0.52, 0.24, 0.42]}>
-          <dodecahedronGeometry args={[0.48, 0]} />
-          <meshBasicMaterial color="#a3e635" transparent opacity={0.78} toneMapped={false} />
+        <mesh position={[0, 0, 0.25]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.36, 1.35, 6]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} toneMapped={false} />
         </mesh>
-        <mesh position={[0.48, -0.14, 0.56]}>
-          <dodecahedronGeometry args={[0.52, 0]} />
-          <meshBasicMaterial color="#4ade80" transparent opacity={0.74} toneMapped={false} />
+        <mesh position={[0, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.2, 0.85, 6]} />
+          <meshBasicMaterial color="#ffffff" toneMapped={false} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+/**
+ * 6 Adorable 3D Rescue Puppies riding inside their matching Rescue Vehicles!
+ * Authored strictly facing -Z with tire bottoms resting cleanly at local Y = 0!
+ */
+function RescuePupVehicleModel({
+  animRefs,
+  animal,
+}: {
+  animRefs: React.MutableRefObject<RhinoAnimRefs>;
+  skin: RhinoSkinDef;
+  animal: AnimalId;
+}) {
+  const setRef =
+    <K extends keyof RhinoAnimRefs>(key: K) =>
+    (node: RhinoAnimRefs[K]) => {
+      animRefs.current[key] = node;
+    };
+
+  const cfg =
+    animal === 'pup_police'
+      ? {
+          vehMain: '#1d4ed8',
+          vehDark: '#1e3a8a',
+          vehAccent: '#f8fafc',
+          fur: '#92400e',
+          snout: '#d97706',
+          hat: '#1d4ed8',
+          vest: '#2563eb',
+        }
+      : animal === 'pup_fire'
+        ? {
+            vehMain: '#dc2626',
+            vehDark: '#991b1b',
+            vehAccent: '#f8fafc',
+            fur: '#f8fafc',
+            snout: '#f1f5f9',
+            hat: '#ef4444',
+            vest: '#dc2626',
+          }
+        : animal === 'pup_pilot'
+          ? {
+              vehMain: '#ec4899',
+              vehDark: '#9d174d',
+              vehAccent: '#e2e8f0',
+              fur: '#d97706',
+              snout: '#fde68a',
+              hat: '#f472b6',
+              vest: '#ec4899',
+            }
+          : animal === 'pup_builder'
+            ? {
+                vehMain: '#f59e0b',
+                vehDark: '#1e293b',
+                vehAccent: '#fbbf24',
+                fur: '#b45309',
+                snout: '#f8fafc',
+                hat: '#facc15',
+                vest: '#f59e0b',
+              }
+            : animal === 'pup_eco'
+              ? {
+                  vehMain: '#16a34a',
+                  vehDark: '#14532d',
+                  vehAccent: '#86efac',
+                  fur: '#64748b',
+                  snout: '#e2e8f0',
+                  hat: '#22c55e',
+                  vest: '#16a34a',
+                }
+              : {
+                  // pup_aqua
+                  vehMain: '#ea580c',
+                  vehDark: '#1e293b',
+                  vehAccent: '#38bdf8',
+                  fur: '#78350f',
+                  snout: '#a16207',
+                  hat: '#fb923c',
+                  vest: '#ea580c',
+                };
+
+  return (
+    <group ref={setRef('root')}>
+      <group ref={setRef('body')}>
+        {/* Vehicle Lower Chassis */}
+        <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.68, 0.62, 2.55]} />
+          <meshStandardMaterial
+            ref={setRef('bodyMat')}
+            color={cfg.vehMain}
+            roughness={0.42}
+            metalness={0.22}
+            flatShading
+          />
+        </mesh>
+
+        {/* Vehicle Side Stripe / Bumper */}
+        <mesh position={[0, 0.56, 0]}>
+          <boxGeometry args={[1.76, 0.18, 2.62]} />
+          <meshStandardMaterial ref={setRef('darkMat')} color={cfg.vehDark} roughness={0.6} flatShading />
+        </mesh>
+
+        {/* Front Windshield */}
+        <mesh position={[0, 1.18, -0.78]} rotation={[-0.32, 0, 0]}>
+          <boxGeometry args={[1.38, 0.42, 0.1]} />
+          <meshStandardMaterial color="#7dd3fc" roughness={0.18} metalness={0.5} />
+        </mesh>
+
+        {/* Bright Headlights facing -Z */}
+        <mesh position={[-0.55, 0.74, -1.29]}>
+          <boxGeometry args={[0.32, 0.2, 0.08]} />
+          <meshBasicMaterial color="#fef08a" toneMapped={false} />
+        </mesh>
+        <mesh position={[0.55, 0.74, -1.29]}>
+          <boxGeometry args={[0.32, 0.2, 0.08]} />
+          <meshBasicMaterial color="#fef08a" toneMapped={false} />
+        </mesh>
+
+        {/* Unique Rescue Equipment per Vehicle! */}
+        {animal === 'pup_police' && (
+          /* Flashing Police Lightbar + Rear Spoiler */
+          <group position={[0, 1.16, 0.78]}>
+            <mesh position={[-0.32, 0, 0]}>
+              <boxGeometry args={[0.55, 0.22, 0.28]} />
+              <meshBasicMaterial color="#38bdf8" toneMapped={false} />
+            </mesh>
+            <mesh position={[0.32, 0, 0]}>
+              <boxGeometry args={[0.55, 0.22, 0.28]} />
+              <meshBasicMaterial color="#ff2e4c" toneMapped={false} />
+            </mesh>
+          </group>
+        )}
+
+        {animal === 'pup_fire' && (
+          /* White Fire Truck Ladder mounted on rear */
+          <group position={[0, 1.24, 0.62]} rotation={[0.25, 0, 0]}>
+            <mesh position={[-0.36, 0, 0]}>
+              <boxGeometry args={[0.1, 0.14, 1.45]} />
+              <meshStandardMaterial color="#f8fafc" flatShading />
+            </mesh>
+            <mesh position={[0.36, 0, 0]}>
+              <boxGeometry args={[0.1, 0.14, 1.45]} />
+              <meshStandardMaterial color="#f8fafc" flatShading />
+            </mesh>
+            {[-0.45, 0, 0.45].map((rz) => (
+              <mesh key={rz} position={[0, 0, rz]}>
+                <boxGeometry args={[0.72, 0.08, 0.1]} />
+                <meshStandardMaterial color="#cbd5e1" flatShading />
+              </mesh>
+            ))}
+          </group>
+        )}
+
+        {animal === 'pup_pilot' && (
+          /* Pink Jet-Copter Side Wings + Spinning Top Rotor (driven by tail ref!) */
+          <group>
+            <mesh position={[-1.25, 0.76, 0.1]}>
+              <boxGeometry args={[1.0, 0.12, 0.72]} />
+              <meshStandardMaterial color="#f472b6" flatShading />
+            </mesh>
+            <mesh position={[1.25, 0.76, 0.1]}>
+              <boxGeometry args={[1.0, 0.12, 0.72]} />
+              <meshStandardMaterial color="#f472b6" flatShading />
+            </mesh>
+            <group ref={setRef('tail')} position={[0, 2.38, 0.12]}>
+              <mesh>
+                <boxGeometry args={[2.45, 0.07, 0.22]} />
+                <meshStandardMaterial color="#e2e8f0" flatShading />
+              </mesh>
+              <mesh rotation={[0, Math.PI / 2, 0]}>
+                <boxGeometry args={[2.45, 0.07, 0.22]} />
+                <meshStandardMaterial color="#fbcfe8" flatShading />
+              </mesh>
+            </group>
+          </group>
+        )}
+
+        {animal === 'pup_builder' && (
+          /* Front Bulldozer Shovel Scoop! */
+          <group position={[0, 0.52, -1.55]}>
+            <mesh rotation={[0.25, 0, 0]}>
+              <boxGeometry args={[1.95, 0.62, 0.22]} />
+              <meshStandardMaterial color="#facc15" metalness={0.3} roughness={0.4} flatShading />
+            </mesh>
+            <mesh position={[0, -0.25, -0.18]}>
+              <boxGeometry args={[1.95, 0.12, 0.36]} />
+              <meshStandardMaterial color="#334155" flatShading />
+            </mesh>
+          </group>
+        )}
+
+        {animal === 'pup_eco' && (
+          /* Rear Green Recycling Box */
+          <mesh position={[0, 1.24, 0.78]} castShadow>
+            <boxGeometry args={[1.42, 0.7, 0.92]} />
+            <meshStandardMaterial color="#22c55e" roughness={0.5} flatShading />
+          </mesh>
+        )}
+
+        {animal === 'pup_aqua' && (
+          /* Rear Hovercraft Turbo Fan Ring */
+          <group position={[0, 1.24, 1.08]}>
+            <mesh>
+              <torusGeometry args={[0.56, 0.12, 6, 14]} />
+              <meshStandardMaterial color="#38bdf8" emissive="#0284c7" emissiveIntensity={0.5} />
+            </mesh>
+            <group ref={setRef('tail')}>
+              <mesh>
+                <boxGeometry args={[0.92, 0.14, 0.08]} />
+                <meshStandardMaterial color="#f8fafc" />
+              </mesh>
+            </group>
+          </group>
+        )}
+
+        {/* --- ADORABLE 3D RESCUE PUPPY DRIVER SITTING INSIDE COCKPIT --- */}
+        <group position={[0, 1.08, -0.05]}>
+          {/* Puppy Rescue Vest Torso */}
+          <mesh position={[0, 0.26, 0]} castShadow>
+            <boxGeometry args={[0.66, 0.52, 0.56]} />
+            <meshStandardMaterial color={cfg.vest} roughness={0.6} flatShading />
+          </mesh>
+          {/* Puppy Paws on Steering Wheel */}
+          <mesh position={[-0.28, 0.26, -0.34]}>
+            <boxGeometry args={[0.16, 0.16, 0.24]} />
+            <meshStandardMaterial color={cfg.fur} flatShading />
+          </mesh>
+          <mesh position={[0.28, 0.26, -0.34]}>
+            <boxGeometry args={[0.16, 0.16, 0.24]} />
+            <meshStandardMaterial color={cfg.fur} flatShading />
+          </mesh>
+
+          {/* Articulated Cute Puppy Head */}
+          <group ref={setRef('head')} position={[0, 0.68, -0.06]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.64, 0.58, 0.62]} />
+              <meshStandardMaterial color={cfg.fur} roughness={0.7} flatShading />
+            </mesh>
+            {/* Dalmatian black spots for Fire Pup! */}
+            {animal === 'pup_fire' && (
+              <>
+                <mesh position={[-0.33, 0.06, -0.06]}>
+                  <boxGeometry args={[0.04, 0.16, 0.16]} />
+                  <meshStandardMaterial color="#18181b" />
+                </mesh>
+                <mesh position={[0.33, -0.04, 0.08]}>
+                  <boxGeometry args={[0.04, 0.14, 0.14]} />
+                  <meshStandardMaterial color="#18181b" />
+                </mesh>
+              </>
+            )}
+            {/* Cute Puppy Snout & Black Nose facing -Z */}
+            <mesh position={[0, -0.1, -0.38]}>
+              <boxGeometry args={[0.34, 0.24, 0.22]} />
+              <meshStandardMaterial color={cfg.snout} flatShading />
+            </mesh>
+            <mesh position={[0, -0.03, -0.5]}>
+              <boxGeometry args={[0.14, 0.1, 0.08]} />
+              <meshStandardMaterial color="#0f172a" roughness={0.3} />
+            </mesh>
+            {/* Cute Expressive Eyes */}
+            <mesh position={[-0.18, 0.08, -0.32]}>
+              <boxGeometry args={[0.12, 0.14, 0.05]} />
+              <meshBasicMaterial color="#0f172a" />
+            </mesh>
+            <mesh position={[0.18, 0.08, -0.32]}>
+              <boxGeometry args={[0.12, 0.14, 0.05]} />
+              <meshBasicMaterial color="#0f172a" />
+            </mesh>
+            {/* Puppy Floppy Ears */}
+            <group ref={setRef('earL')} position={[-0.38, 0.06, 0.02]}>
+              <mesh rotation={[0, 0, 0.28]}>
+                <boxGeometry args={[0.16, 0.42, 0.26]} />
+                <meshStandardMaterial color={animal === 'pup_fire' ? '#18181b' : cfg.fur} flatShading />
+              </mesh>
+            </group>
+            <group ref={setRef('earR')} position={[0.38, 0.06, 0.02]}>
+              <mesh rotation={[0, 0, -0.28]}>
+                <boxGeometry args={[0.16, 0.42, 0.26]} />
+                <meshStandardMaterial color={animal === 'pup_fire' ? '#18181b' : cfg.fur} flatShading />
+              </mesh>
+            </group>
+            {/* Rescue Helmet / Cap on Top! */}
+            <mesh position={[0, 0.34, 0]} castShadow>
+              <boxGeometry args={[0.72, 0.22, 0.7]} />
+              <meshStandardMaterial
+                ref={setRef('hornMain')}
+                color={cfg.hat}
+                emissive={cfg.hat}
+                emissiveIntensity={0.2}
+                roughness={0.35}
+                flatShading
+              />
+            </mesh>
+            {/* Helmet Visor / Aviator Goggles */}
+            <mesh position={[0, 0.28, -0.38]}>
+              <boxGeometry args={[0.64, 0.12, 0.14]} />
+              <meshStandardMaterial
+                color={animal === 'pup_pilot' ? '#f472b6' : '#f8fafc'}
+                emissive={animal === 'pup_pilot' ? '#ec4899' : '#000000'}
+                emissiveIntensity={0.4}
+              />
+            </mesh>
+          </group>
+        </group>
+
+        {/* 4 Chunky Spinning Rescue Vehicle Wheels (bottoms rest at Y = 0!) */}
+        {(
+          [
+            ['legFL', -0.92, -0.78],
+            ['legFR', 0.92, -0.78],
+            ['legBL', -0.92, 0.78],
+            ['legBR', 0.92, 0.78],
+          ] as const
+        ).map(([refKey, wx, wz]) => (
+          <group key={refKey} ref={setRef(refKey)} position={[wx, 0.42, wz]}>
+            <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+              <cylinderGeometry args={[0.42, 0.42, 0.34, 10]} />
+              <meshStandardMaterial color="#18181b" roughness={0.85} flatShading />
+            </mesh>
+            <mesh rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.2, 0.2, 0.37, 6]} />
+              <meshStandardMaterial color={cfg.vehAccent} roughness={0.35} flatShading />
+            </mesh>
+          </group>
+        ))}
+      </group>
+
+      {/* Golden Stampede Aura */}
+      <mesh ref={setRef('aura')} position={[0, 1.35, -0.1]} visible={false}>
+        <icosahedronGeometry args={[2.0, 1]} />
+        <meshBasicMaterial
+          color="#ffcf3d"
+          transparent
+          opacity={0.28}
+          wireframe
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* Blazing Rocket Nitro Turbo Flame Jet behind the vehicle! */}
+      <group ref={setRef('nitroFlame')} position={[0, 0.72, 1.65]} visible={false}>
+        <mesh position={[0, 0, 0.38]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.58, 1.85, 6]} />
+          <meshBasicMaterial color="#f97316" transparent opacity={0.92} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0, 0.28]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.36, 1.4, 6]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.95} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
+          <coneGeometry args={[0.2, 0.85, 6]} />
+          <meshBasicMaterial color="#ffffff" toneMapped={false} />
         </mesh>
       </group>
     </group>
