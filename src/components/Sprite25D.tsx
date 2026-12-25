@@ -1,8 +1,7 @@
 import {useFrame} from '@react-three/fiber';
 import React, {useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
-import type {FruitVariant, ObstacleKind} from '../types';
-import {isPupVehicle, type AnimalId, type WorldThemeDef} from '../utils/shop';
+import type {AnimalId} from '../utils/shop';
 import type {RhinoAnimRefs} from './SavannaModels';
 
 const loader = new THREE.TextureLoader();
@@ -21,17 +20,94 @@ function getSharedTexture(path: string): THREE.Texture {
   return tex;
 }
 
+interface SpriteAngleSpec {
+  path: string;
+  frames: number;
+  /** For side-angle strips: +1 if sprite faces right, -1 if sprite faces left. */
+  facingSign?: 1 | -1;
+}
+
+interface CharacterSpriteSet {
+  rear?: SpriteAngleSpec;
+  side?: SpriteAngleSpec;
+  front: SpriteAngleSpec;
+}
+
 /**
- * Animated 2.5D Illustrated Hero Sprite inside the 3D World!
- * Uses 4-frame straight-behind animated strips for all 6 Rescue Pup Vehicles,
- * and illustrated cartoon PNGs for the 6 Wild Animals/Dinos.
+ * Multi-angle 2.5D character sprite registry (Mario Kart 64 style!):
+ * - rear: 0° straight-behind view while driving straight ahead
+ * - side: side / 3/4 view when turning left or right (auto-mirrored horizontally!)
+ * - front: facing the camera when pressing ↩️ ATRÁS (reverse), in Start Menu, or on Podium
+ */
+const CHARACTER_SPRITES: Record<AnimalId, CharacterSpriteSet> = {
+  pup_fire: {
+    rear: {path: './sprites/anim_pup_fire.png', frames: 4},
+    front: {path: './sprites/pup_fire.png', frames: 1},
+  },
+  pup_aqua: {
+    rear: {path: './sprites/anim_pup_aqua.png', frames: 4},
+    front: {path: './sprites/pup_aqua.png', frames: 1},
+  },
+  pup_builder: {
+    rear: {path: './sprites/anim_pup_builder.png', frames: 4},
+    front: {path: './sprites/pup_builder.png', frames: 1},
+  },
+  pup_police: {
+    side: {path: './sprites/anim_pup_police.png', frames: 4, facingSign: 1},
+    front: {path: './sprites/pup_police.png', frames: 1},
+  },
+  pup_pilot: {
+    front: {path: './sprites/pup_pilot.png', frames: 1},
+  },
+  pup_eco: {
+    front: {path: './sprites/pup_eco.png', frames: 1},
+  },
+  rhino: {
+    front: {path: './sprites/rhino.png', frames: 1},
+  },
+  wolf: {
+    front: {path: './sprites/wolf.png', frames: 1},
+  },
+  trex: {
+    front: {path: './sprites/trex.png', frames: 1},
+  },
+  triceratops: {
+    front: {path: './sprites/triceratops.png', frames: 1},
+  },
+  stego: {
+    front: {path: './sprites/stego.png', frames: 1},
+  },
+  lion: {
+    front: {path: './sprites/lion.png', frames: 1},
+  },
+};
+
+function makeAngleTexture(spec: SpriteAngleSpec | undefined): THREE.Texture | null {
+  if (!spec) return null;
+  const base = getSharedTexture(spec.path);
+  if (spec.frames <= 1) return base;
+  const cloned = base.clone();
+  cloned.wrapS = THREE.RepeatWrapping;
+  cloned.wrapT = THREE.ClampToEdgeWrapping;
+  cloned.repeat.set(1 / spec.frames, 1);
+  cloned.offset.set(0, 0);
+  cloned.needsUpdate = true;
+  return cloned;
+}
+
+/**
+ * Multi-angle Animated 2.5D Illustrated Character Sprite inside the 3D World!
+ * Dynamically switches between Rear (straight), Side (mirrored Left/Right turns),
+ * and Front (↩️ ATRÁS reverse / Start Menu) with zero React re-renders.
  */
 export function HeroSprite25D({
   animRefs,
   animal,
+  isMenu = false,
 }: {
   animRefs: React.MutableRefObject<RhinoAnimRefs>;
   animal: AnimalId;
+  isMenu?: boolean;
 }) {
   const setRef =
     <K extends keyof RhinoAnimRefs>(key: K) =>
@@ -39,59 +115,124 @@ export function HeroSprite25D({
       animRefs.current[key] = node;
     };
 
-  const isAnimatedStrip =
-    animal === 'pup_fire' ||
-    animal === 'pup_aqua' ||
-    animal === 'pup_builder' ||
-    animal === 'pup_police';
-  const texPath = isAnimatedStrip
-    ? `./sprites/anim_${animal}.png`
-    : `./sprites/${animal}.png`;
-
+  const specSet = CHARACTER_SPRITES[animal] ?? CHARACTER_SPRITES.rhino;
+  const spriteRef = useRef<THREE.Sprite>(null);
   const spriteMatRef = useRef<THREE.SpriteMaterial>(null);
+  const lastTurnSignRef = useRef<1 | -1>(1);
+  const activeKeyRef = useRef<'rear' | 'side' | 'front'>('rear');
 
-  const texture = useMemo(() => {
-    const base = getSharedTexture(texPath);
-    if (!isAnimatedStrip) return base;
-    const cloned = base.clone();
-    cloned.wrapS = THREE.RepeatWrapping;
-    cloned.wrapT = THREE.ClampToEdgeWrapping;
-    cloned.repeat.set(0.25, 1);
-    cloned.offset.set(0, 0);
-    cloned.needsUpdate = true;
-    return cloned;
-  }, [texPath, isAnimatedStrip]);
+  const textures = useMemo(() => {
+    return {
+      rear: makeAngleTexture(specSet.rear),
+      side: makeAngleTexture(specSet.side),
+      front: makeAngleTexture(specSet.front),
+    };
+  }, [specSet]);
 
   useEffect(() => {
     return () => {
-      if (isAnimatedStrip) texture.dispose();
+      if (specSet.rear && specSet.rear.frames > 1) textures.rear?.dispose();
+      if (specSet.side && specSet.side.frames > 1) textures.side?.dispose();
+      if (specSet.front.frames > 1) textures.front?.dispose();
     };
-  }, [isAnimatedStrip, texture]);
+  }, [specSet, textures]);
 
-  // Animate 4-frame cartoon flipbook cycle + steering/flip rotation on the sprite!
+  const initialTex = textures.rear ?? textures.side ?? textures.front!;
+  const hasAnimatedStrip =
+    (specSet.rear?.frames ?? 1) > 1 ||
+    (specSet.side?.frames ?? 1) > 1 ||
+    specSet.front.frames > 1;
+  const baseW = hasAnimatedStrip ? 3.25 : 3.05;
+  const baseH = hasAnimatedStrip ? 3.25 : 2.75;
+
   useFrame(({clock}) => {
     const t = clock.getElapsedTime();
-    if (isAnimatedStrip) {
-      const frame = Math.floor(t * 7.5) % 4;
-      texture.offset.x = frame * 0.25;
-    }
     const body = animRefs.current.body;
-    if (spriteMatRef.current && body) {
-      // Combine steering tilt (body.rotation.z) + full 360° flip (body.rotation.x) cleanly in 2.5D!
-      spriteMatRef.current.rotation = body.rotation.z + body.rotation.x;
+    const mat = spriteMatRef.current;
+    const sp = spriteRef.current;
+    if (!mat || !sp) return;
+
+    // Detect turned-around state (↩️ ATRÁS sets body.rotation.y -> Math.PI)
+    const isTurnedAround = body ? Math.abs(body.rotation.y) > 1.35 : false;
+    // Detect steering direction (-body.rotation.z / 0.19 -> positive = right, negative = left)
+    const steer = body ? -body.rotation.z / 0.19 : 0;
+    if (Math.abs(steer) > 0.12) {
+      lastTurnSignRef.current = steer >= 0 ? 1 : -1;
+    }
+
+    // Pick best directional angle:
+    // 1. Start Menu OR ↩️ ATRÁS (turned around) -> FRONT view facing the camera!
+    // 2. Steering strongly with a side strip available -> SIDE view (mirrored L/R)
+    // 3. Driving straight -> REAR view (0° behind)
+    // 4. Fallback to SIDE (mirrored) or FRONT
+    let chosenKey: 'rear' | 'side' | 'front';
+    if (isMenu || isTurnedAround) {
+      chosenKey = 'front';
+    } else if (Math.abs(steer) > 0.22 && specSet.side && textures.side) {
+      chosenKey = 'side';
+    } else if (specSet.rear && textures.rear) {
+      chosenKey = 'rear';
+    } else if (specSet.side && textures.side) {
+      chosenKey = 'side';
+    } else {
+      chosenKey = 'front';
+    }
+
+    const chosenSpec =
+      chosenKey === 'rear'
+        ? specSet.rear!
+        : chosenKey === 'side'
+          ? specSet.side!
+          : specSet.front;
+    const chosenTex =
+      chosenKey === 'rear'
+        ? textures.rear!
+        : chosenKey === 'side'
+          ? textures.side!
+          : textures.front!;
+
+    if (mat.map !== chosenTex) {
+      mat.map = chosenTex;
+      mat.needsUpdate = true;
+      activeKeyRef.current = chosenKey;
+    }
+
+    // Advance 4-frame cartoon flipbook UV offset when active angle is an animated strip
+    if (chosenSpec.frames > 1) {
+      const fps = isTurnedAround ? 9.5 : 7.5;
+      const frame = Math.floor(t * fps) % chosenSpec.frames;
+      chosenTex.offset.x = frame / chosenSpec.frames;
+    }
+
+    // Mirror horizontally on side turns (1 strip covers BOTH left and right turns!)
+    let mirrorSign = 1;
+    if (chosenKey === 'side') {
+      const artSign = chosenSpec.facingSign ?? 1;
+      mirrorSign = lastTurnSignRef.current * artSign;
+    }
+
+    // Lively squash-and-stretch wobble when driving in reverse or on static 1-frame sprites
+    const needsBounce = chosenSpec.frames <= 1 && !isMenu;
+    const bounce = needsBounce ? Math.sin(t * (isTurnedAround ? 14 : 11)) * 0.05 : 0;
+    const w = (chosenSpec.frames > 1 ? 3.25 : 2.95) * (1 - bounce * 0.6);
+    const h = (chosenSpec.frames > 1 ? 3.25 : 2.75) * (1 + bounce);
+    sp.scale.set(w * mirrorSign, h, 1);
+    sp.position.y = h * 0.48;
+
+    // Combine steering tilt (body.rotation.z) + full 360° flip (body.rotation.x)
+    if (body) {
+      const reverseWobble = isTurnedAround ? Math.sin(t * 14) * 0.06 : 0;
+      mat.rotation = body.rotation.z + body.rotation.x + reverseWobble;
     }
   });
-
-  const scaleW = isAnimatedStrip ? 3.25 : 3.05;
-  const scaleH = isAnimatedStrip ? 3.25 : 2.75;
 
   return (
     <group ref={setRef('root')}>
       <group ref={setRef('body')}>
-        <sprite position={[0, scaleH * 0.48, 0]} scale={[scaleW, scaleH, 1]}>
+        <sprite ref={spriteRef} position={[0, baseH * 0.48, 0]} scale={[baseW, baseH, 1]}>
           <spriteMaterial
             ref={spriteMatRef}
-            map={texture}
+            map={initialTex}
             transparent
             alphaTest={0.08}
             depthWrite={false}
@@ -111,7 +252,7 @@ export function HeroSprite25D({
         />
       </mesh>
 
-      {/* Blazing 3D Rocket Nitro Flame Jet behind the 2.5D sprite! */}
+      {/* Blazing 3D Rocket Nitro Flame Jet behind the 2.5D character! */}
       <group ref={setRef('nitroFlame')} position={[0, 0.85, 1.35]} visible={false}>
         <mesh position={[0, 0, 0.35]} rotation={[Math.PI / 2, 0, 0]}>
           <coneGeometry args={[0.55, 1.75, 6]} />
@@ -136,144 +277,5 @@ export function HeroSprite25D({
         position={[0, 1.9, -1.0]}
       />
     </group>
-  );
-}
-
-/** Returns sprite filename & size for obstacles/fruits that have illustrated 2D art, or null to use 3D fallback (e.g. mud, finishLine). */
-export function resolveObstacleSpriteInfo(
-  kind: ObstacleKind,
-  world: WorldThemeDef,
-  fruitKind: FruitVariant = 'berry',
-): {path: string; w: number; h: number; yOff: number; dangerRing?: number; spin?: boolean; bob?: boolean} | null {
-  switch (kind) {
-    case 'fruit':
-      if (fruitKind === 'watermelon') {
-        return {path: './sprites/fruit_watermelon.png', w: 1.7, h: 1.45, yOff: 1.25, bob: true};
-      }
-      if (fruitKind === 'pineapple') {
-        return {path: './sprites/fruit_pineapple.png', w: 1.35, h: 2.05, yOff: 1.35, bob: true};
-      }
-      if (fruitKind === 'banana') {
-        return {path: './sprites/fruit_banana.png', w: 1.7, h: 1.6, yOff: 1.3, bob: true};
-      }
-      return null; // berry & rainbow stay vibrant glowing 3D gems!
-    case 'crate':
-      return {path: './sprites/obs_crate.png', w: 2.1, h: 2.1, yOff: 1.0};
-    case 'tent':
-      return {path: './sprites/obs_tent.png', w: 3.1, h: 2.2, yOff: 1.05};
-    case 'campGate':
-      return {path: './sprites/obs_tent.png', w: 4.4, h: 3.0, yOff: 1.45};
-    case 'ramp':
-      return {path: './sprites/obs_ramp.png', w: 2.9, h: 2.2, yOff: 0.95};
-    case 'trampoline':
-      return {path: './sprites/obs_trampoline.png', w: 2.9, h: 1.8, yOff: 0.75};
-    case 'barricade':
-      return {path: './sprites/obs_barricade.png', w: 3.1, h: 2.5, yOff: 1.15, dangerRing: 1.4};
-    case 'jeep':
-      return {path: './sprites/obs_jeep.png', w: 3.3, h: 2.6, yOff: 1.2, dangerRing: 1.65};
-    case 'worldPortal':
-      return {path: './sprites/obs_portal.png', w: 8.8, h: 7.4, yOff: 3.5};
-    case 'boulder':
-    case 'boulderGiant':
-    case 'rollingBoulder': {
-      const isGiant = kind === 'boulderGiant';
-      const isRoll = kind === 'rollingBoulder';
-      const path =
-        world.id === 'snow'
-          ? './sprites/obs_iceberg.png'
-          : world.id === 'jungle'
-            ? './sprites/obs_totem.png'
-            : world.id === 'volcano'
-              ? './sprites/obs_obsidian.png'
-              : world.id === 'savanna'
-                ? './sprites/obs_boulder.png'
-                : '';
-      if (!path) return null; // Neon keeps glowing 3D cyber towers!
-      const sz = isGiant ? 3.2 : 2.35;
-      return {
-        path,
-        w: sz,
-        h: sz,
-        yOff: sz * 0.46,
-        dangerRing: isGiant ? 1.55 : 1.15,
-        spin: isRoll,
-      };
-    }
-    default:
-      return null;
-  }
-}
-
-export const ObstacleSprite25D = React.memo(function ObstacleSprite25D({
-  info,
-  scale = 1,
-}: {
-  info: {path: string; w: number; h: number; yOff: number; dangerRing?: number; spin?: boolean; bob?: boolean};
-  scale?: number;
-}) {
-  const spriteRef = useRef<THREE.Sprite>(null);
-  const matRef = useRef<THREE.SpriteMaterial>(null);
-  const tex = useMemo(() => getSharedTexture(info.path), [info.path]);
-
-  useFrame(({clock}) => {
-    const t = clock.getElapsedTime();
-    if (info.bob && spriteRef.current) {
-      spriteRef.current.position.y = info.yOff + Math.sin(t * 4.5) * 0.22;
-    }
-    if (info.spin && matRef.current) {
-      matRef.current.rotation = -t * 6.5;
-    }
-  });
-
-  return (
-    <group scale={[scale, scale, scale]}>
-      {/* Ground contact shadow so 2D sprite feels grounded on the 3D road! */}
-      <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[Math.min(2.2, info.w * 0.36), 14]} />
-        <meshBasicMaterial color="#1f1208" transparent opacity={0.35} depthWrite={false} />
-      </mesh>
-      {info.dangerRing && (
-        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[info.dangerRing * 0.9, info.dangerRing * 1.12, 18]} />
-          <meshBasicMaterial color="#ff2e4c" transparent opacity={0.88} toneMapped={false} />
-        </mesh>
-      )}
-      <sprite ref={spriteRef} position={[0, info.yOff, 0]} scale={[info.w, info.h, 1]}>
-        <spriteMaterial
-          ref={matRef}
-          map={tex}
-          transparent
-          alphaTest={0.08}
-          depthWrite={false}
-        />
-      </sprite>
-    </group>
-  );
-});
-
-/** Adorable illustrated flying baby bird mascot orbiting beside the player in 3D! */
-export function PetSprite25D({
-  playerPosRef,
-}: {
-  playerPosRef: React.MutableRefObject<{rhinoX: number; rhinoY: number}>;
-}) {
-  const spriteRef = useRef<THREE.Sprite>(null);
-  const tex = useMemo(() => getSharedTexture('./sprites/pet_bird.png'), []);
-
-  useFrame(({clock}) => {
-    const t = clock.getElapsedTime();
-    if (spriteRef.current) {
-      const targetX = playerPosRef.current.rhinoX + 1.65 + Math.sin(t * 2.4) * 0.22;
-      const targetY = playerPosRef.current.rhinoY + 2.05 + Math.sin(t * 5.2) * 0.24;
-      spriteRef.current.position.x += (targetX - spriteRef.current.position.x) * 0.16;
-      spriteRef.current.position.y += (targetY - spriteRef.current.position.y) * 0.16;
-      spriteRef.current.position.z = -0.35 + Math.cos(t * 2.4) * 0.2;
-    }
-  });
-
-  return (
-    <sprite ref={spriteRef} position={[1.65, 2.05, -0.35]} scale={[1.15, 1.0, 1]}>
-      <spriteMaterial map={tex} transparent alphaTest={0.08} depthWrite={false} />
-    </sprite>
   );
 }

@@ -23,12 +23,7 @@ import {
   createSeededRng,
   type RhinoAnimRefs,
 } from './components/SavannaModels';
-import {
-  HeroSprite25D,
-  ObstacleSprite25D,
-  PetSprite25D,
-  resolveObstacleSpriteInfo,
-} from './components/Sprite25D';
+import {HeroSprite25D} from './components/Sprite25D';
 import {getConfig, THEME} from './constants';
 import {type InputSnapshot, useInput} from './input';
 import {approach, shapeAxis, type TouchState} from './TouchControls';
@@ -2852,38 +2847,28 @@ function Scene({
         </group>
       ))}
 
-      {/* Active color-coded obstacles, destructibles, gauntlets, ramps & golden fruits */}
-      {obstaclesState.map((obs) => {
-        const spInfo =
-          spriteMode === '2d'
-            ? resolveObstacleSpriteInfo(obs.kind, activeWorld, obs.fruitKind)
-            : null;
-        return (
-          <group
-            key={obs.id}
-            ref={(el) => {
-              if (el) obstacleRefs.current.set(obs.id, el);
-              else obstacleRefs.current.delete(obs.id);
-            }}
-            position={[obs.x, obs.y, obs.z]}>
-            {spInfo ? (
-              <ObstacleSprite25D info={spInfo} scale={obs.scale} />
-            ) : (
-              <ObstacleMesh
-                kind={obs.kind}
-                fruitKind={obs.fruitKind}
-                world={activeWorld}
-                scale={obs.scale}
-                innerRotY={obs.rotY}
-                hasCampfire={obs.hasCampfire}
-                campfireSide={obs.campfireSide}
-                nightFactorRef={nightFactorRef}
-                highSpeedRef={highSpeedRef}
-              />
-            )}
-          </group>
-        );
-      })}
+      {/* Active color-coded 3D obstacles, destructibles, gauntlets, ramps & golden fruits */}
+      {obstaclesState.map((obs) => (
+        <group
+          key={obs.id}
+          ref={(el) => {
+            if (el) obstacleRefs.current.set(obs.id, el);
+            else obstacleRefs.current.delete(obs.id);
+          }}
+          position={[obs.x, obs.y, obs.z]}>
+          <ObstacleMesh
+            kind={obs.kind}
+            fruitKind={obs.fruitKind}
+            world={activeWorld}
+            scale={obs.scale}
+            innerRotY={obs.rotY}
+            hasCampfire={obs.hasCampfire}
+            campfireSide={obs.campfireSide}
+            nightFactorRef={nightFactorRef}
+            highSpeedRef={highSpeedRef}
+          />
+        </group>
+      ))}
 
       {/* Expanding dust shockwave ring on jump landing */}
       <mesh
@@ -2910,19 +2895,19 @@ function Scene({
         <meshBasicMaterial color="#3d220e" transparent opacity={0.48} depthWrite={false} />
       </mesh>
 
-      {/* Player Hero (2.5D Animated Illustrated Sprite OR classic 3D model inside the 3D world!) */}
+      {/* Player Hero (2.5D Directional Animated Sprite OR classic 3D model inside the 3D world!) */}
       {spriteMode === '2d' ? (
-        <HeroSprite25D animRefs={rhinoAnimRefs} animal={activeAnimal} />
+        <HeroSprite25D
+          animRefs={rhinoAnimRefs}
+          animal={activeAnimal}
+          isMenu={gameState.status === 'START'}
+        />
       ) : (
         <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
       )}
 
-      {/* Adorable Flying Companion Pet (2D illustrated bird OR 3D bird!) */}
-      {spriteMode === '2d' ? (
-        <PetSprite25D playerPosRef={simRef} />
-      ) : (
-        <MiniCompanionPet playerPosRef={simRef} />
-      )}
+      {/* Adorable 3D Flying Companion Pet orbiting beside the player */}
+      <MiniCompanionPet playerPosRef={simRef} />
 
       {/* Live Multiplayer Rival Animals racing alongside on the exact same seeded track! */}
       {rivalsRef &&
