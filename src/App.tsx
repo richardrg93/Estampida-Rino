@@ -1886,7 +1886,9 @@ export default function App() {
                 ? 'Arrastra a la izquierda para girar · Botones Saltar y Estampida a la derecha'
                 : 'A/D o Flechas girar · Espacio/↑ saltar · Shift/E Estampida · M silenciar'}
               <span className="block text-[10px] text-amber-300/60 mt-0.5">
-                v{installedVer.name}
+                {installedVer.isNative
+                  ? `v${installedVer.name}`
+                  : 'Web / iPhone · Actualización automática'}
               </span>
             </div>
           </div>
@@ -1985,31 +1987,41 @@ export default function App() {
               </button>
             </div>
 
-            {/* Manual Check / Install Update Button inside Pause Menu */}
-            <button
-              type="button"
-              disabled={updateChecking || downloadStatus.status === 'downloading'}
-              onClick={() => {
-                if (updateInfo?.hasUpdate) {
-                  handleInstallUpdate();
-                } else {
-                  void handleCheckUpdates(false);
-                }
-              }}
-              className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border flex items-center justify-center gap-1.5 cursor-pointer ${
-                updateInfo?.hasUpdate
-                  ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-emerald-100'
-                  : 'bg-[#3f2010] hover:bg-[#572d17] text-amber-200 border-amber-500/50'
-              }`}>
-              <Download size={15} />
-              {downloadStatus.status === 'downloading'
-                ? `Descargando actualización (${downloadStatus.progress}%)...`
-                : updateInfo?.hasUpdate
-                  ? `Actualizar a v${updateInfo.latestVersion}`
-                  : updateChecking
-                    ? 'Buscando...'
-                    : `Buscar actualización (v${installedVer.name})`}
-            </button>
+            {/* Manual Check / Install Update Button inside Pause Menu (Android native only) */}
+            {installedVer.isNative ? (
+              <button
+                type="button"
+                disabled={updateChecking || downloadStatus.status === 'downloading'}
+                onClick={() => {
+                  if (updateInfo?.hasUpdate) {
+                    handleInstallUpdate();
+                  } else {
+                    void handleCheckUpdates(false);
+                  }
+                }}
+                className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border flex items-center justify-center gap-1.5 cursor-pointer ${
+                  updateInfo?.hasUpdate
+                    ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-emerald-100'
+                    : 'bg-[#3f2010] hover:bg-[#572d17] text-amber-200 border-amber-500/50'
+                }`}>
+                <Download size={15} />
+                {downloadStatus.status === 'downloading'
+                  ? `Descargando actualización (${downloadStatus.progress}%)...`
+                  : updateInfo?.hasUpdate
+                    ? `Actualizar a v${updateInfo.latestVersion}`
+                    : updateChecking
+                      ? 'Buscando...'
+                      : `Buscar actualización (v${installedVer.name})`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#3f2010] hover:bg-[#572d17] text-amber-200 text-xs font-extrabold border border-amber-500/50 flex items-center justify-center gap-1.5 cursor-pointer">
+                <RotateCw size={14} />
+                Recargar última versión (Web / iPhone)
+              </button>
+            )}
             {(updateNotice || (downloadStatus.status !== 'idle' && downloadStatus.message)) && (
               <div className="text-[11px] font-bold text-amber-200/90 text-center">
                 {downloadStatus.status !== 'idle' && downloadStatus.message

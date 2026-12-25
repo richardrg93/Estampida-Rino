@@ -110,6 +110,20 @@ function buildResultFromTag(
 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const installed = getInstalledVersion();
+  // On iPhone / Web PWA (non-Android native), GitHub Pages always serves the latest build automatically — never prompt to download an Android .apk!
+  if (!installed.isNative) {
+    return {
+      hasUpdate: false,
+      currentVersion: 'Web',
+      currentCode: 9999,
+      latestVersion: 'Web',
+      latestCode: 9999,
+      webBundleUrl: null,
+      apkUrl: null,
+      canAutoOta: false,
+      releaseUrl: `https://github.com/${REPO_SLUG}/releases/latest`,
+    };
+  }
   const bridge = getNativeBridge();
 
   // Tier 1: Native Android direct HTTP 302 redirect on github.com/releases/latest (ZERO rate limits, ZERO cache lag!)
