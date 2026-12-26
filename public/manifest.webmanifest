@@ -1,6 +1,6 @@
 {
-  "name": "Estampida Rino",
-  "short_name": "Estampida Rino",
+  "name": "Estampida",
+  "short_name": "Estampida",
   "description": "Juego 3D de estampida con animales, mundos con portales y multijugador en vivo.",
   "start_url": "./",
   "scope": "./",

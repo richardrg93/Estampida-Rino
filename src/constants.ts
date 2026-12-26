@@ -50,7 +50,7 @@ export const THEME = {
 export const CONFIG = {
   // --- Game ---
   title: {
-    value: 'Estampida Rino',
+    value: 'Estampida',
     type: 'string',
     label: 'Game Title',
     group: 'Game',

@@ -2,7 +2,7 @@ import type {CapacitorConfig} from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.richard.rhinostampede',
-  appName: 'Estampida Rino',
+  appName: 'Estampida',
   webDir: 'dist',
   android: {
     backgroundColor: '#2e180c',
