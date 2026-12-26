@@ -1,9 +1,8 @@
-import {Canvas, useFrame} from '@react-three/fiber';
+import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {THEME} from './constants';
 import {RhinoModel, type RhinoAnimRefs} from './components/SavannaModels';
-import {HeroSprite25D} from './components/Sprite25D';
 import {gameAudio} from './utils/helper';
 import {haptics} from './utils/haptics';
 import {
@@ -18,6 +17,14 @@ import {
 
 export type BrawlSubMode = 'duel' | 'royale';
 
+export interface BrawlDamagePopup {
+  id: number;
+  text: string;
+  xPct: number;
+  yPct: number;
+  tone: 'hit' | 'crit' | 'heal';
+}
+
 export interface BrawlHudState {
   playerHp: number;
   playerMaxHp: number;
@@ -28,6 +35,7 @@ export interface BrawlHudState {
   timeSec: number;
   p1Cd: number;
   p2Cd: number;
+  nearestArrow: {angleDeg: number; emoji: string; dist: number} | null;
   fighters: Array<{
     id: string;
     name: string;
@@ -93,6 +101,14 @@ interface PickupSim {
   active: boolean;
 }
 
+interface CrateSim {
+  id: number;
+  x: number;
+  z: number;
+  hp: number;
+  alive: boolean;
+}
+
 interface ShockwaveSim {
   id: number;
   x: number;
@@ -105,7 +121,7 @@ interface ShockwaveSim {
 
 export interface BrawlControlsRef {
   moveX: number; // -1..1
-  moveZ: number; // -1..1 (positive = down/toward camera, negative = up/away)
+  moveZ: number; // -1..1
   attackPressed: boolean;
   jumpPressed: boolean;
   power1Pressed: boolean;
@@ -113,6 +129,7 @@ export interface BrawlControlsRef {
 }
 
 const ARENA_RADIUS = 16.5;
+const _projVec = new THREE.Vector3();
 
 function makeEmptyAnimRefs(): RhinoAnimRefs {
   return {
@@ -138,11 +155,9 @@ function makeEmptyAnimRefs(): RhinoAnimRefs {
 
 function BrawlFighterVisual({
   fighter,
-  spriteMode,
   simMapRef,
 }: {
   fighter: {id: string; animalId: AnimalId; skin: RhinoSkinDef; isPlayer: boolean};
-  spriteMode: '2d' | '3d';
   simMapRef: React.MutableRefObject<Map<string, FighterSim>>;
 }) {
   const animRefs = useRef<RhinoAnimRefs>(makeEmptyAnimRefs());
@@ -165,7 +180,6 @@ function BrawlFighterVisual({
     const t = clock.getElapsedTime();
     r.root.position.set(f.x, f.y, f.z);
     if (r.body) {
-      // Rotate 3D model to face movement direction; for 2.5D sprites, slight tilt
       r.body.rotation.y = f.facing;
       const spd = Math.hypot(f.vx, f.vz);
       const bob = f.y <= 0.05 && spd > 0.6 ? Math.abs(Math.sin(t * 14)) * 0.14 : 0;
@@ -204,11 +218,7 @@ function BrawlFighterVisual({
 
   return (
     <group>
-      {spriteMode === '2d' ? (
-        <HeroSprite25D animRefs={animRefs} animal={fighter.animalId} />
-      ) : (
-        <RhinoModel animRefs={animRefs} skin={fighter.skin} animal={fighter.animalId} />
-      )}
+      <RhinoModel animRefs={animRefs} skin={fighter.skin} animal={fighter.animalId} />
 
       {/* Ground team ring (Cyan for Player, Red/Orange for AI opponents) */}
       <mesh ref={ringRef} position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -257,22 +267,23 @@ function BrawlScene({
   activeAnimal,
   activeSkin,
   activeWorld,
-  spriteMode,
   playerNickname,
   controlsRef,
   onHudUpdate,
+  onSpawnDamage,
   onFinish,
 }: {
   subMode: BrawlSubMode;
   activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
-  spriteMode: '2d' | '3d';
   playerNickname: string;
   controlsRef: React.MutableRefObject<BrawlControlsRef>;
   onHudUpdate: (hud: BrawlHudState) => void;
+  onSpawnDamage: (popup: BrawlDamagePopup) => void;
   onFinish: (won: boolean, rewardFruits: number) => void;
 }) {
+  const {camera, size} = useThree();
   const botCount = subMode === 'duel' ? 1 : 4;
   const initialRoster = useMemo(() => {
     const playerDef = getAnimalById(activeAnimal);
@@ -287,7 +298,7 @@ function BrawlScene({
         skin: activeSkin,
         isPlayer: true,
         x: 0,
-        z: 8.5,
+        z: 7.5,
         y: 0,
         vx: 0,
         vz: 0,
@@ -308,9 +319,9 @@ function BrawlScene({
       },
       ...bots.map((b, idx) => {
         const angle = ((idx + 1) / total) * Math.PI * 2 - Math.PI / 2;
-        const dist = subMode === 'duel' ? 8.5 : 10.5;
+        const dist = subMode === 'duel' ? 7.5 : 9.8;
         const bx = subMode === 'duel' ? 0 : Math.cos(angle) * dist;
-        const bz = subMode === 'duel' ? -8.5 : Math.sin(angle) * dist;
+        const bz = subMode === 'duel' ? -7.5 : Math.sin(angle) * dist;
         return {
           id: b.playerId,
           name: b.nickname,
@@ -357,13 +368,28 @@ function BrawlScene({
     simMapRef.current = map;
   }, [initialRoster]);
 
+  // 6 Breakable Wooden Crates around the arena (drop heals & power recharges!)
+  const initialCrates = useMemo<CrateSim[]>(() => {
+    const coords = [
+      [-5.5, -3.5],
+      [5.5, -3.5],
+      [-5.5, 3.5],
+      [5.5, 3.5],
+      [0, 0],
+      [0, -9.5],
+    ];
+    return coords.map(([x, z], i) => ({id: i + 1, x, z, hp: 25, alive: true}));
+  }, []);
+  const cratesRef = useRef<CrateSim[]>(initialCrates.map((c) => ({...c})));
+  const [crates, setCrates] = useState<CrateSim[]>(() => initialCrates.map((c) => ({...c})));
+
   const [projectiles, setProjectiles] = useState<ProjectileSim[]>([]);
   const projRef = useRef<ProjectileSim[]>([]);
-  const nextIdRef = useRef(1);
+  const nextIdRef = useRef(100);
 
   const [pickups, setPickups] = useState<PickupSim[]>([]);
   const pickupsRef = useRef<PickupSim[]>([]);
-  const pickupTimerRef = useRef(4.5);
+  const pickupTimerRef = useRef(3.8);
 
   const [shockwaves, setShockwaves] = useState<ShockwaveSim[]>([]);
   const wavesRef = useRef<ShockwaveSim[]>([]);
@@ -383,6 +409,25 @@ function BrawlScene({
     stateRef.current.toastTimer = 2.0;
   };
 
+  const emitDmgPopup = (
+    wx: number,
+    wy: number,
+    wz: number,
+    text: string,
+    tone: BrawlDamagePopup['tone'],
+  ) => {
+    _projVec.set(wx, wy, wz).project(camera);
+    const xPct = THREE.MathUtils.clamp((_projVec.x * 0.5 + 0.5) * 100, 12, 88);
+    const yPct = THREE.MathUtils.clamp((-_projVec.y * 0.5 + 0.5) * 100, 16, 78);
+    onSpawnDamage({
+      id: nextIdRef.current++,
+      text,
+      xPct,
+      yPct,
+      tone,
+    });
+  };
+
   const spawnWave = (x: number, z: number, color: string, maxRadius: number) => {
     wavesRef.current.push({
       id: nextIdRef.current++,
@@ -394,6 +439,48 @@ function BrawlScene({
       maxRadius,
     });
     setShockwaves([...wavesRef.current]);
+  };
+
+  const damageCratesNear = (x: number, z: number, radius: number, dmg: number) => {
+    let changed = false;
+    for (const c of cratesRef.current) {
+      if (!c.alive) continue;
+      if (Math.hypot(c.x - x, c.z - z) < radius + 1.1) {
+        c.hp -= dmg;
+        if (c.hp <= 0) {
+          c.alive = false;
+          changed = true;
+          spawnWave(c.x, c.z, '#f59e0b', 3.2);
+          // Drop a guaranteed healing fruit or power recharge from smashed crate!
+          pickupsRef.current.push({
+            id: nextIdRef.current++,
+            kind: Math.random() < 0.65 ? 'heal' : 'power',
+            x: c.x,
+            z: c.z,
+            active: true,
+          });
+          setPickups([...pickupsRef.current]);
+        }
+      }
+    }
+    if (changed) setCrates([...cratesRef.current]);
+  };
+
+  // Smart Brawl-Stars-style Auto-Aim: turns player toward nearest alive foe!
+  const autoAimAtNearest = (f: FighterSim, maxRange = 18) => {
+    let best: FighterSim | null = null;
+    let bestD = maxRange;
+    for (const other of simMapRef.current.values()) {
+      if (other.id === f.id || !other.alive) continue;
+      const d = Math.hypot(other.x - f.x, other.z - f.z);
+      if (d < bestD) {
+        bestD = d;
+        best = other;
+      }
+    }
+    if (best) {
+      f.facing = Math.atan2(-(best.x - f.x), -(best.z - f.z));
+    }
   };
 
   const applyHit = (
@@ -411,6 +498,7 @@ function BrawlScene({
       victim.vx += kbX * 0.5;
       victim.vz += kbZ * 0.5;
       gameAudio.playShieldBlock();
+      emitDmgPopup(victim.x, victim.y + 2.6, victim.z, '🛡️ BLOQUEO', 'heal');
       if (victim.isPlayer) emitToast('🛡️ ¡TU ESCUDO BLOQUEÓ EL GOLPE!');
       return;
     }
@@ -423,10 +511,17 @@ function BrawlScene({
       stateRef.current.shakeTime = 0.18;
       gameAudio.playChiptuneExplosion();
       haptics.smash(dmg >= 25);
+      emitDmgPopup(
+        victim.x,
+        victim.y + 2.6,
+        victim.z,
+        victim.hp <= 0 ? `💥 ¡K.O.!` : `-${dmg}`,
+        dmg >= 28 || victim.hp <= 0 ? 'crit' : 'hit',
+      );
     }
     if (victim.hp <= 0) {
       victim.alive = false;
-      spawnWave(victim.x, victim.z, '#facc15', 4.5);
+      spawnWave(victim.x, victim.z, '#facc15', 5.0);
       if (attacker.isPlayer) {
         stateRef.current.kills++;
         emitToast(`💥 ¡ELIMINASTE A ${victim.name.toUpperCase()}!`);
@@ -441,13 +536,15 @@ function BrawlScene({
 
   const fireMelee = (f: FighterSim) => {
     if (f.attackCd > 0 || !f.alive) return;
+    if (f.isPlayer) autoAimAtNearest(f, 12);
     f.attackCd = f.isPlayer ? 0.45 : 1.15;
     f.dashTimer = 0.22;
     const dirX = -Math.sin(f.facing);
     const dirZ = -Math.cos(f.facing);
     f.vx = dirX * 19;
     f.vz = dirZ * 19;
-    spawnWave(f.x + dirX * 1.4, f.z + dirZ * 1.4, f.isPlayer ? '#38bdf8' : '#f97316', 3.0);
+    spawnWave(f.x + dirX * 1.4, f.z + dirZ * 1.4, f.isPlayer ? '#38bdf8' : '#f97316', 3.2);
+    damageCratesNear(f.x + dirX * 1.6, f.z + dirZ * 1.6, 2.5, 25);
     if (f.isPlayer) {
       gameAudio.playFlipWhoosh();
       haptics.tap();
@@ -458,7 +555,7 @@ function BrawlScene({
       const dx = other.x - f.x;
       const dz = other.z - f.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 4.1) {
+      if (dist < 4.3) {
         const nx = dist > 0.01 ? dx / dist : dirX;
         const nz = dist > 0.01 ? dz / dist : dirZ;
         applyHit(f, other, meleeDmg, nx * 14, nz * 14);
@@ -468,6 +565,7 @@ function BrawlScene({
 
   const firePower1 = (f: FighterSim) => {
     if (f.p1Cd > 0 || !f.alive) return;
+    if (f.isPlayer) autoAimAtNearest(f, 22);
     const p = getAnimalById(f.animalId).power;
     f.p1Cd = f.isPlayer ? 4.5 : 7.5;
     const dirX = -Math.sin(f.facing);
@@ -496,11 +594,13 @@ function BrawlScene({
     if (f.p2Cd > 0 || !f.alive) return;
     const p2 = getAnimalById(f.animalId).power2;
     f.p2Cd = f.isPlayer ? 9.0 : 14.0;
-    spawnWave(f.x, f.z, p2.vfxColor, 7.2);
+    spawnWave(f.x, f.z, p2.vfxColor, 7.5);
+    damageCratesNear(f.x, f.z, 7.2, 50);
     if (p2.arcadeEffect === 'shield_blast') {
       f.shield = true;
     } else if (p2.arcadeEffect === 'fruit_rain') {
       f.hp = Math.min(f.maxHp, f.hp + 35);
+      if (f.isPlayer) emitDmgPopup(f.x, f.y + 2.6, f.z, '+35 HP', 'heal');
     } else if (p2.arcadeEffect === 'turbo_blast' || p2.arcadeEffect === 'magnet_hop') {
       f.vy = 10.5;
     }
@@ -515,7 +615,7 @@ function BrawlScene({
       const dx = other.x - f.x;
       const dz = other.z - f.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 7.2) {
+      if (dist < 7.5) {
         const nx = dist > 0.01 ? dx / dist : 1;
         const nz = dist > 0.01 ? dz / dist : 0;
         applyHit(f, other, superDmg, nx * 20, nz * 20, true);
@@ -523,7 +623,7 @@ function BrawlScene({
     }
   };
 
-  useFrame(({camera}, delta) => {
+  useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const st = stateRef.current;
     if (st.ended) return;
@@ -549,7 +649,7 @@ function BrawlScene({
       if (f.hurtTimer > 0) f.hurtTimer = Math.max(0, f.hurtTimer - dt);
       if (f.slowTimer > 0) f.slowTimer = Math.max(0, f.slowTimer - dt);
 
-      const moveSpeed = (f.slowTimer > 0 ? 6.5 : 10.5) * (f.isPlayer ? 1.08 : 0.94);
+      const moveSpeed = (f.slowTimer > 0 ? 6.5 : 10.8) * (f.isPlayer ? 1.08 : 0.94);
 
       if (f.isPlayer) {
         const ctrl = controlsRef.current;
@@ -586,7 +686,7 @@ function BrawlScene({
           firePower2(f);
         }
       } else {
-        // Smart 360° AI Bot: seeks nearest opponent or heal pickup when hurt!
+        // Smart 360° AI Bot
         f.aiThinkTimer -= dt;
         if (f.aiThinkTimer <= 0) {
           f.aiThinkTimer = 0.45 + Math.random() * 0.45;
@@ -597,7 +697,6 @@ function BrawlScene({
         let targetDist = 999;
         let targetFighter: FighterSim | null = null;
 
-        // If hurt, check for nearby healing fruit
         if (f.hp < f.maxHp * 0.55) {
           for (const pk of pickupsRef.current) {
             if (pk.active && pk.kind === 'heal') {
@@ -631,7 +730,6 @@ function BrawlScene({
           const nz = dz / d;
           f.facing = Math.atan2(-nx, -nz);
 
-          // Strafe slightly when close, chase when far
           const strafe = d < 5.5 ? 0.5 * f.aiStrafeDir : 0.15 * f.aiStrafeDir;
           const tx = (nx - nz * strafe) * moveSpeed;
           const tz = (nz + nx * strafe) * moveSpeed;
@@ -639,20 +737,31 @@ function BrawlScene({
           f.vz += (tz - f.vz) * Math.min(1, dt * 6.5);
 
           if (targetFighter) {
-            if (d < 3.6 && f.attackCd <= 0 && Math.random() < 0.12) {
+            if (d < 3.6 && f.attackCd <= 0 && Math.random() < 0.1) {
               fireMelee(f);
-            } else if (d < 12 && d > 3.5 && f.p1Cd <= 0 && Math.random() < 0.04) {
+            } else if (d < 12 && d > 3.5 && f.p1Cd <= 0 && Math.random() < 0.035) {
               firePower1(f);
-            } else if (d < 6.2 && f.p2Cd <= 0 && Math.random() < 0.03) {
+            } else if (d < 6.2 && f.p2Cd <= 0 && Math.random() < 0.025) {
               firePower2(f);
             }
           }
         }
       }
 
-      // Integrate position + gravity + arena boundary clamp
+      // Integrate position + crate solid pushout + arena boundary clamp
       f.x += f.vx * dt;
       f.z += f.vz * dt;
+      for (const c of cratesRef.current) {
+        if (!c.alive) continue;
+        const dx = f.x - c.x;
+        const dz = f.z - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.95 && d > 0.001) {
+          const push = (1.95 - d) / d;
+          f.x += dx * push;
+          f.z += dz * push;
+        }
+      }
       const rDist = Math.hypot(f.x, f.z);
       if (rDist > ARENA_RADIUS - 1.1) {
         const scale = (ARENA_RADIUS - 1.1) / rDist;
@@ -670,13 +779,19 @@ function BrawlScene({
           f.y = 0;
           f.vy = 0;
           if (wasAir) {
-            // Landing stomp shockwave!
-            spawnWave(f.x, f.z, '#fde047', 3.4);
+            spawnWave(f.x, f.z, '#fde047', 3.6);
+            damageCratesNear(f.x, f.z, 3.4, 25);
             for (const other of fighters) {
               if (other.id === f.id || !other.alive) continue;
               const d = Math.hypot(other.x - f.x, other.z - f.z);
-              if (d < 3.4) {
-                applyHit(f, other, 14, ((other.x - f.x) / Math.max(0.1, d)) * 10, ((other.z - f.z) / Math.max(0.1, d)) * 10);
+              if (d < 3.6) {
+                applyHit(
+                  f,
+                  other,
+                  f.isPlayer ? 18 : 8,
+                  ((other.x - f.x) / Math.max(0.1, d)) * 10,
+                  ((other.z - f.z) / Math.max(0.1, d)) * 10,
+                );
               }
             }
           }
@@ -684,7 +799,7 @@ function BrawlScene({
       }
     }
 
-    // 2. Update Projectiles & Hits
+    // 2. Update Projectiles & Hits (against fighters AND breakable crates!)
     let projChanged = false;
     for (let i = projRef.current.length - 1; i >= 0; i--) {
       const pr = projRef.current[i];
@@ -693,10 +808,21 @@ function BrawlScene({
       pr.life -= dt;
       let remove = pr.life <= 0 || Math.hypot(pr.x, pr.z) > ARENA_RADIUS + 2;
       if (!remove) {
+        // Check breakable crates
+        for (const c of cratesRef.current) {
+          if (c.alive && Math.hypot(c.x - pr.x, c.z - pr.z) < 1.7) {
+            damageCratesNear(pr.x, pr.z, 1.8, 30);
+            spawnWave(pr.x, pr.z, pr.color, 2.8);
+            remove = true;
+            break;
+          }
+        }
+      }
+      if (!remove) {
         const owner = simMapRef.current.get(pr.ownerId);
         for (const f of fighters) {
           if (!f.alive || f.id === pr.ownerId || f.y > 2.2) continue;
-          if (Math.hypot(f.x - pr.x, f.z - pr.z) < 1.9) {
+          if (Math.hypot(f.x - pr.x, f.z - pr.z) < 1.95) {
             if (owner) {
               const spd = Math.max(1, Math.hypot(pr.vx, pr.vz));
               applyHit(owner, f, pr.damage, (pr.vx / spd) * 16, (pr.vz / spd) * 16, true);
@@ -747,6 +873,7 @@ function BrawlScene({
             f.hp = Math.min(f.maxHp, f.hp + 45);
             if (f.isPlayer) {
               gameAudio.playPowerupChime();
+              emitDmgPopup(f.x, f.y + 2.6, f.z, '+45 HP', 'heal');
               emitToast('🍎 +45 VIDA');
             }
           } else if (pk.kind === 'power') {
@@ -754,6 +881,7 @@ function BrawlScene({
             f.p2Cd = 0;
             if (f.isPlayer) {
               gameAudio.playPowerupChime();
+              emitDmgPopup(f.x, f.y + 2.6, f.z, '⚡ PODERES!', 'heal');
               emitToast('⚡ ¡PODERES RECARGADOS!');
             }
           } else {
@@ -780,22 +908,49 @@ function BrawlScene({
       setShockwaves([...wavesRef.current]);
     }
 
-    // 5. Smooth Overhead-Angled 360° Arena Camera tracking player
-    if (player) {
-      const shakeX = st.shakeTime > 0 ? (Math.random() - 0.5) * 0.55 : 0;
-      const shakeY = st.shakeTime > 0 ? (Math.random() - 0.5) * 0.45 : 0;
-      const desired = new THREE.Vector3(
-        player.x * 0.55 + shakeX,
-        17.5 + shakeY,
-        player.z * 0.55 + 16.5,
-      );
-      camera.position.lerp(desired, Math.min(1, dt * 6));
-      camera.lookAt(player.x * 0.45, 1.0, player.z * 0.45);
+    // 5. 100% Player-Centered Responsive Camera (NEVER walks off-screen on portrait phones!)
+    const aspect = size.width / Math.max(1, size.height);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const targetFov = aspect < 1 ? Math.min(72, 52 / Math.pow(Math.max(aspect, 0.45), 0.34)) : 52;
+      if (Math.abs(camera.fov - targetFov) > 0.2) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+    const shakeX = st.shakeTime > 0 ? (Math.random() - 0.5) * 0.55 : 0;
+    const shakeY = st.shakeTime > 0 ? (Math.random() - 0.5) * 0.45 : 0;
+    const desired = new THREE.Vector3(
+      player.x + shakeX,
+      19.5 + shakeY,
+      player.z + 15.5,
+    );
+    camera.position.lerp(desired, Math.min(1, dt * 8.5));
+    camera.lookAt(player.x, 0.8, player.z);
+
+    // Compute nearest rival arrow direction when rival is > 7.5m away
+    let nearestArrow: BrawlHudState['nearestArrow'] = null;
+    let closestD = 999;
+    let closestEnemy: FighterSim | null = null;
+    for (const other of fighters) {
+      if (other.id === 'player' || !other.alive) continue;
+      const d = Math.hypot(other.x - player.x, other.z - player.z);
+      if (d < closestD) {
+        closestD = d;
+        closestEnemy = other;
+      }
+    }
+    if (closestEnemy && closestD > 7.0) {
+      const angRad = Math.atan2(closestEnemy.z - player.z, closestEnemy.x - player.x);
+      nearestArrow = {
+        angleDeg: (angRad * 180) / Math.PI,
+        emoji: closestEnemy.emoji,
+        dist: Math.round(closestD),
+      };
     }
 
     // 6. Check Victory / Defeat
     const aliveList = fighters.filter((f) => f.alive);
-    const playerAlive = Boolean(player?.alive);
+    const playerAlive = Boolean(player.alive);
     if (!playerAlive || aliveList.length <= 1) {
       st.ended = true;
       const won = playerAlive && aliveList.length === 1;
@@ -812,15 +967,16 @@ function BrawlScene({
         gameAudio.playGeneralDamage();
       }
       onHudUpdate({
-        playerHp: Math.ceil(player?.hp ?? 0),
-        playerMaxHp: player?.maxHp ?? 100,
-        playerShield: Boolean(player?.shield),
+        playerHp: Math.ceil(player.hp),
+        playerMaxHp: player.maxHp,
+        playerShield: Boolean(player.shield),
         aliveCount: aliveList.length,
         totalCount: fighters.length,
         kills: st.kills,
         timeSec: Math.floor(st.timeSec),
-        p1Cd: Math.ceil(player?.p1Cd ?? 0),
-        p2Cd: Math.ceil(player?.p2Cd ?? 0),
+        p1Cd: Math.ceil(player.p1Cd),
+        p2Cd: Math.ceil(player.p2Cd),
+        nearestArrow: null,
         fighters: fighters.map((f) => ({
           id: f.id,
           name: f.name,
@@ -845,15 +1001,16 @@ function BrawlScene({
     if (st.hudTimer >= 0.1) {
       st.hudTimer = 0;
       onHudUpdate({
-        playerHp: Math.ceil(player?.hp ?? 0),
-        playerMaxHp: player?.maxHp ?? 100,
-        playerShield: Boolean(player?.shield),
+        playerHp: Math.ceil(player.hp),
+        playerMaxHp: player.maxHp,
+        playerShield: Boolean(player.shield),
         aliveCount: aliveList.length,
         totalCount: fighters.length,
         kills: st.kills,
         timeSec: Math.floor(st.timeSec),
-        p1Cd: Math.ceil(player?.p1Cd ?? 0),
-        p2Cd: Math.ceil(player?.p2Cd ?? 0),
+        p1Cd: Math.ceil(player.p1Cd),
+        p2Cd: Math.ceil(player.p2Cd),
+        nearestArrow,
         fighters: fighters.map((f) => ({
           id: f.id,
           name: f.name,
@@ -872,7 +1029,6 @@ function BrawlScene({
     }
   });
 
-  // Ring of decorative themed pillars around the 360° Arena perimeter
   const pillars = useMemo(() => {
     return Array.from({length: 12}).map((_, idx) => {
       const a = (idx / 12) * Math.PI * 2;
@@ -887,8 +1043,8 @@ function BrawlScene({
   return (
     <group>
       <color attach="background" args={[activeWorld.skyMid]} />
-      <fog attach="fog" args={[activeWorld.fog, 32, 85]} />
-      <ambientLight color={activeWorld.ambient} intensity={1.4} />
+      <fog attach="fog" args={[activeWorld.fog, 36, 95]} />
+      <ambientLight color={activeWorld.ambient} intensity={1.45} />
       <directionalLight position={[14, 28, 16]} color={activeWorld.sun} intensity={2.4} />
       <hemisphereLight args={[activeWorld.hemiSky, activeWorld.hemiGround, 0.9]} />
 
@@ -921,14 +1077,25 @@ function BrawlScene({
         </mesh>
       ))}
 
-      {/* All Fighters (Player + AI Bots) */}
+      {/* Breakable 3D Wooden Cover Crates (drop heals & power orbs when smashed!) */}
+      {crates
+        .filter((c) => c.alive)
+        .map((c) => (
+          <group key={c.id} position={[c.x, 0.95, c.z]}>
+            <mesh>
+              <boxGeometry args={[1.9, 1.9, 1.9]} />
+              <meshStandardMaterial color="#8c4f26" roughness={0.85} flatShading />
+            </mesh>
+            <mesh position={[0, 0.98, 0]}>
+              <boxGeometry args={[2.0, 0.18, 2.0]} />
+              <meshStandardMaterial color="#dc2626" roughness={0.6} />
+            </mesh>
+          </group>
+        ))}
+
+      {/* All Fighters (Pure 3D Models!) */}
       {initialRoster.map((f) => (
-        <BrawlFighterVisual
-          key={f.id}
-          fighter={f}
-          spriteMode={spriteMode}
-          simMapRef={simMapRef}
-        />
+        <BrawlFighterVisual key={f.id} fighter={f} simMapRef={simMapRef} />
       ))}
 
       {/* Flying 3D Power Projectiles */}
@@ -975,7 +1142,6 @@ export function GameBrawl({
   activeAnimal,
   activeSkin,
   activeWorld,
-  spriteMode,
   playerNickname,
   onEarnFruits,
   onExitToMenu,
@@ -984,7 +1150,6 @@ export function GameBrawl({
   activeAnimal: AnimalId;
   activeSkin: RhinoSkinDef;
   activeWorld: WorldThemeDef;
-  spriteMode: '2d' | '3d';
   playerNickname: string;
   onEarnFruits: (amount: number) => void;
   onExitToMenu: () => void;
@@ -1000,6 +1165,7 @@ export function GameBrawl({
   });
   const [joyKnob, setJoyKnob] = useState({x: 0, y: 0});
   const joyOriginRef = useRef<{x: number; y: number; pointerId: number} | null>(null);
+  const [dmgPopups, setDmgPopups] = useState<BrawlDamagePopup[]>([]);
   const [hud, setHud] = useState<BrawlHudState>({
     playerHp: 180,
     playerMaxHp: 180,
@@ -1010,6 +1176,7 @@ export function GameBrawl({
     timeSec: 0,
     p1Cd: 0,
     p2Cd: 0,
+    nearestArrow: null,
     fighters: [],
     toast: '',
     ended: false,
@@ -1020,12 +1187,22 @@ export function GameBrawl({
 
   const activeCharDef = getAnimalById(activeAnimal);
 
-  // Desktop keyboard support (WASD/Arrows + Space/J/K/L)
+  const handleSpawnDamage = useCallback((popup: BrawlDamagePopup) => {
+    setDmgPopups((prev) => [...prev.slice(-7), popup]);
+    window.setTimeout(() => {
+      setDmgPopups((prev) => prev.filter((p) => p.id !== popup.id));
+    }, 750);
+  }, []);
+
   useEffect(() => {
     const keys = new Set<string>();
     const sync = () => {
-      const mx = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
-      const mz = (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) - (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0);
+      const mx =
+        (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
+        (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+      const mz =
+        (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) -
+        (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0);
       controlsRef.current.moveX = mx;
       controlsRef.current.moveZ = mz;
     };
@@ -1058,28 +1235,76 @@ export function GameBrawl({
 
   const handleRestart = () => {
     gameAudio.playConfirmSelect();
-    setHud((prev) => ({...prev, ended: false, kills: 0, playerHp: 100, toast: ''}));
+    setDmgPopups([]);
+    setHud((prev) => ({...prev, ended: false, kills: 0, playerHp: 180, toast: '', nearestArrow: null}));
     setMatchKey((k) => k + 1);
   };
 
   return (
     <div className="fixed inset-0 bg-[#1a0d07] select-none touch-none overflow-hidden">
+      <style>{`
+        @keyframes brawlDmgFloat {
+          0% { opacity: 1; transform: translate(-50%, -30%) scale(0.75); }
+          25% { opacity: 1; transform: translate(-50%, -95%) scale(1.2); }
+          100% { opacity: 0; transform: translate(-50%, -185%) scale(0.9); }
+        }
+      `}</style>
       <Canvas
         key={matchKey}
         dpr={[1, 1.5]}
-        camera={{position: [0, 18, 22], fov: 50, near: 0.2, far: 160}}>
+        camera={{position: [0, 19.5, 23], fov: 56, near: 0.2, far: 160}}>
         <BrawlScene
           subMode={subMode}
           activeAnimal={activeAnimal}
           activeSkin={activeSkin}
           activeWorld={activeWorld}
-          spriteMode={spriteMode}
           playerNickname={playerNickname}
           controlsRef={controlsRef}
           onHudUpdate={setHud}
+          onSpawnDamage={handleSpawnDamage}
           onFinish={handleFinish}
         />
       </Canvas>
+
+      {/* Floating Damage Numbers (-24, -36, ¡K.O.!, +45 HP) */}
+      {dmgPopups.length > 0 && (
+        <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
+          {dmgPopups.map((p) => (
+            <div
+              key={p.id}
+              className={`absolute font-black whitespace-nowrap ${
+                p.tone === 'crit'
+                  ? 'text-xl text-yellow-300'
+                  : p.tone === 'heal'
+                    ? 'text-base text-emerald-300'
+                    : 'text-lg text-white'
+              }`}
+              style={{
+                left: `${p.xPct}%`,
+                top: `${p.yPct}%`,
+                fontFamily: THEME.fontDisplay,
+                textShadow: '0 2px 6px rgba(0,0,0,0.95)',
+                animation: 'brawlDmgFloat 0.72s ease-out forwards',
+              }}>
+              {p.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Nearest Rival Tracker Arrow (when enemy is further away) */}
+      {hud.nearestArrow && !hud.ended && (
+        <div className="absolute inset-0 pointer-events-none z-20 flex items-center justify-center">
+          <div
+            className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600/90 border border-white text-white text-[11px] font-black shadow-lg"
+            style={{
+              transform: `rotate(${hud.nearestArrow.angleDeg}deg) translateX(110px) rotate(${-hud.nearestArrow.angleDeg}deg)`,
+            }}>
+            <span>{hud.nearestArrow.emoji}</span>
+            <span>{hud.nearestArrow.dist}m</span>
+          </div>
+        </div>
+      )}
 
       {/* Top Brawl HUD */}
       <div className="absolute top-2 left-2 right-2 z-20 flex flex-col gap-1.5 pointer-events-none">
@@ -1089,7 +1314,9 @@ export function GameBrawl({
             <div className="w-24 sm:w-32 h-3 rounded-full bg-red-950 border border-white/20 overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-emerald-400 to-lime-300 transition-all duration-100"
-                style={{width: `${Math.max(0, Math.round((hud.playerHp / hud.playerMaxHp) * 100))}%`}}
+                style={{
+                  width: `${Math.max(0, Math.round((hud.playerHp / hud.playerMaxHp) * 100))}%`,
+                }}
               />
             </div>
             <span className="text-[11px] font-black text-amber-100 tabular-nums">
@@ -1184,7 +1411,6 @@ export function GameBrawl({
       {/* Right Ergonomic Combat Thumb Arc (Poder 1, Poder 2, Saltar, Golpe) */}
       {!hud.ended && (
         <div className="absolute right-3 bottom-5 z-30 flex flex-col items-end gap-2.5">
-          {/* Upper Arc: Poder 1 & Poder 2 */}
           <div className="flex items-center gap-2 pr-1">
             <button
               type="button"
@@ -1219,7 +1445,6 @@ export function GameBrawl({
               </span>
             </button>
           </div>
-          {/* Lower Row: Saltar + Big Primary Golpe */}
           <div className="flex items-end gap-2.5">
             <button
               type="button"
@@ -1284,5 +1509,4 @@ export function GameBrawl({
   );
 }
 
-// Keep ANIMAL_CATALOG referenced for future expansions
 export const BRAWL_ROSTER_SIZE = ANIMAL_CATALOG.length;

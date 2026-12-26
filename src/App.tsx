@@ -1612,7 +1612,6 @@ export default function App() {
         activeAnimal={progress.equippedAnimal}
         activeSkin={activeSkin}
         activeWorld={activeWorld}
-        spriteMode={visualStyle}
         playerNickname={nickname}
         onEarnFruits={handleEarnFruits}
         onExitToMenu={() => {
@@ -2226,12 +2225,6 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={handleToggleVisualStyle}
-                  className="px-3 py-1 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-2 border-white text-xs font-black shadow-lg cursor-pointer">
-                  {visualStyle === '2d' ? '🎨 2D' : '🧊 3D'}
-                </button>
-                <button
-                  type="button"
                   aria-label="Ajustes"
                   onClick={() => {
                     gameAudio.playCrispClick();
@@ -2431,8 +2424,7 @@ export default function App() {
                 ? `v${installedVer.name}`
                 : isMobile
                   ? 'Web / iPhone · Actualización automática'
-                  : 'Web · Actualización automática'}{' '}
-              · {visualStyle === '2d' ? '🎨 Dibujo 2D' : '🧊 3D'}
+                  : 'Web · Actualización automática'}
             </div>
           </div>
         </div>

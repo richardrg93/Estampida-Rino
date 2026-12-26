@@ -23,7 +23,6 @@ import {
   createSeededRng,
   type RhinoAnimRefs,
 } from './components/SavannaModels';
-import {HeroSprite25D} from './components/Sprite25D';
 import {getConfig, THEME} from './constants';
 import {type InputSnapshot, useInput} from './input';
 import {approach, shapeAxis, type TouchState} from './TouchControls';
@@ -3381,16 +3380,8 @@ function Scene({
         <meshBasicMaterial color="#3d220e" transparent opacity={0.48} depthWrite={false} />
       </mesh>
 
-      {/* Player Hero (2.5D Directional Animated Sprite OR classic 3D model inside the 3D world!) */}
-      {spriteMode === '2d' ? (
-        <HeroSprite25D
-          animRefs={rhinoAnimRefs}
-          animal={activeAnimal}
-          isMenu={gameState.status === 'START'}
-        />
-      ) : (
-        <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
-      )}
+      {/* Player Hero (Pure 3D Model!) */}
+      <RhinoModel animRefs={rhinoAnimRefs} skin={activeSkin} animal={activeAnimal} />
 
       {/* Adorable 3D Flying Companion Pet orbiting beside the player */}
       <MiniCompanionPet playerPosRef={simRef} />
@@ -3548,11 +3539,7 @@ function RivalRhinoSlot({
 
   return (
     <group>
-      {spriteMode === '2d' ? (
-        <HeroSprite25D animRefs={animRefs} animal={animal} />
-      ) : (
-        <RhinoModel animRefs={animRefs} skin={skin} animal={animal} />
-      )}
+      <RhinoModel animRefs={animRefs} skin={skin} animal={animal} />
       <mesh ref={markerRef} visible={false}>
         <octahedronGeometry args={[0.35, 0]} />
         <meshBasicMaterial color="#38bdf8" toneMapped={false} />
