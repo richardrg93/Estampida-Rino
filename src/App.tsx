@@ -74,6 +74,7 @@ import {
 import {
   ANIMAL_CATALOG,
   ARCADE_STAGES,
+  generateArcadeCupRounds,
   getAnimalById,
   getEffectiveFruitFuryGain,
   getEffectiveMagnetDuration,
@@ -83,6 +84,7 @@ import {
   isPupVehicle,
   loadBestArcadeStage,
   loadProgress,
+  pickArcadeBots,
   REVIVE_COST,
   RHINO_SKINS,
   saveBestArcadeStage,
@@ -90,6 +92,8 @@ import {
   UPGRADE_DEFS,
   WORLD_THEMES,
   type AnimalId,
+  type ArcadeBotDef,
+  type ArcadeStageDef,
   type PlayerProgress,
   type RhinoSkinId,
   type RivalPowerDef,
@@ -213,6 +217,24 @@ export default function App() {
   const [missionBanner, setMissionBanner] = useState<string>('');
   const missionBannerTimerRef = useRef<number | null>(null);
   const [isArcadeMode, setIsArcadeMode] = useState<boolean>(false);
+  const [arcadeCup, setArcadeCup] = useState<{
+    rounds: [ArcadeStageDef[], ArcadeStageDef[], ArcadeStageDef[]];
+    roundIndex: 0 | 1 | 2;
+    bots: ArcadeBotDef[];
+    wins: Record<string, number>;
+    posSum: Record<string, number>;
+    lastStandings: Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      distance: number;
+      isMe: boolean;
+    }>;
+    cupChampion: {nickname: string; isMe: boolean; wins: number} | null;
+  } | null>(null);
+  const [liveArcadeStandings, setLiveArcadeStandings] = useState<
+    Array<{playerId: string; nickname: string; emoji: string; distance: number; isMe: boolean}>
+  >([]);
   const [bestArcadeStage, setBestArcadeStage] = useState<number>(() => loadBestArcadeStage());
   const [portalBanner, setPortalBanner] = useState<string>('');
   const portalBannerTimerRef = useRef<number | null>(null);
@@ -550,15 +572,53 @@ export default function App() {
   );
 
   const handleStartArcade = useCallback(() => {
+    const rounds = generateArcadeCupRounds();
+    const bots = pickArcadeBots(progress.equippedAnimal, 5);
+    rivalsMapRef.current.clear();
+    setLiveArcadeStandings([]);
+    setPower1Cooldown(0);
+    setPower2Cooldown(0);
+    setArcadeCup({
+      rounds,
+      roundIndex: 0,
+      bots,
+      wins: {},
+      posSum: {},
+      lastStandings: [],
+      cupChampion: null,
+    });
     startRun(1, 0, {
       arcade: true,
-      worldId: 'savanna',
+      worldId: rounds[0][0].worldId,
       challenge: null,
       liveRace: false,
     });
-  }, [startRun]);
+  }, [progress.equippedAnimal, startRun]);
+
+  const handleNextArcadeRound = useCallback(() => {
+    if (!arcadeCup || arcadeCup.cupChampion || arcadeCup.roundIndex >= 2) {
+      handleStartArcade();
+      return;
+    }
+    const nextIdx = (arcadeCup.roundIndex + 1) as 0 | 1 | 2;
+    rivalsMapRef.current.clear();
+    setLiveArcadeStandings([]);
+    setPower1Cooldown(0);
+    setPower2Cooldown(0);
+    setArcadeCup((prev) => (prev ? {...prev, roundIndex: nextIdx, lastStandings: []} : prev));
+    startRun(1, 0, {
+      arcade: true,
+      worldId: arcadeCup.rounds[nextIdx][0].worldId,
+      challenge: null,
+      liveRace: false,
+    });
+  }, [arcadeCup, handleStartArcade, startRun]);
 
   const handleStartEndless = useCallback(() => {
+    setArcadeCup(null);
+    setLiveArcadeStandings([]);
+    setPower1Cooldown(0);
+    setPower2Cooldown(0);
     startRun(1, 0, {
       arcade: false,
       worldId: null,
@@ -573,7 +633,7 @@ export default function App() {
       setBestArcadeStage(saveBestArcadeStage(nextStageIdx));
       const w = getWorldById(nextWorldId);
       setPortalBanner(
-        `🌀 ¡MUNDO ${nextStageIdx + 1}/5: ${w.emoji} ${w.name.toUpperCase()}! +${stageBonusFruits} 🍊 · +1 ♥`,
+        `🌀 ¡MUNDO ${nextStageIdx + 1}/4: ${w.emoji} ${w.name.toUpperCase()}! +${stageBonusFruits} 🍊 · +1 ♥`,
       );
       if (portalBannerTimerRef.current !== null) {
         window.clearTimeout(portalBannerTimerRef.current);
@@ -587,8 +647,72 @@ export default function App() {
   );
 
   const handleArcadeVictory = useCallback(
-    (finalScore: number, totalDistance: number, _grandPrizeFruits: number) => {
+    (
+      finalScore: number,
+      totalDistance: number,
+      _grandPrizeFruits: number,
+      standings?: Array<{
+        playerId: string;
+        nickname: string;
+        emoji: string;
+        distance: number;
+        isMe: boolean;
+      }>,
+    ) => {
       setBestArcadeStage(saveBestArcadeStage(5));
+      if (arcadeCup && standings && standings.length > 0) {
+        const nextWins = {...arcadeCup.wins};
+        const nextPosSum = {...arcadeCup.posSum};
+        const roundWinner = standings[0];
+        nextWins[roundWinner.playerId] = (nextWins[roundWinner.playerId] ?? 0) + 1;
+        standings.forEach((p, idx) => {
+          nextPosSum[p.playerId] = (nextPosSum[p.playerId] ?? 0) + (idx + 1);
+        });
+
+        let champion: {nickname: string; isMe: boolean; wins: number} | null = null;
+        // Best-of-3: first racer to reach 2 round wins is Champion!
+        if ((nextWins[roundWinner.playerId] ?? 0) >= 2) {
+          champion = {
+            nickname: roundWinner.isMe ? nickname : roundWinner.nickname,
+            isMe: roundWinner.isMe,
+            wins: nextWins[roundWinner.playerId],
+          };
+        } else if (arcadeCup.roundIndex >= 2) {
+          // Round 3 finished with 1-1-1 tie: best average rank (lowest posSum) wins!
+          const sortedCup = [...standings].sort((a, b) => {
+            const wDiff = (nextWins[b.playerId] ?? 0) - (nextWins[a.playerId] ?? 0);
+            if (wDiff !== 0) return wDiff;
+            return (nextPosSum[a.playerId] ?? 99) - (nextPosSum[b.playerId] ?? 99);
+          });
+          const best = sortedCup[0];
+          champion = {
+            nickname: best.isMe ? nickname : best.nickname,
+            isMe: best.isMe,
+            wins: nextWins[best.playerId] ?? 0,
+          };
+        }
+
+        if (champion?.isMe) {
+          setProgress((prev) => {
+            const next = {...prev, fruits: prev.fruits + 150};
+            saveProgress(next);
+            return next;
+          });
+        }
+
+        setArcadeCup((prev) =>
+          prev
+            ? {
+                ...prev,
+                wins: nextWins,
+                posSum: nextPosSum,
+                lastStandings: standings,
+                cupChampion: champion,
+              }
+            : prev,
+        );
+      }
+
       if (finalScore >= 100) {
         setScoreSubmittedNotice('Guardando en Ranking Online...');
         void submitOnlineScore({
@@ -596,18 +720,25 @@ export default function App() {
           score: finalScore,
           distance: totalDistance,
           skinId: progress.equippedSkin,
-          worldId: 'neon',
+          worldId: overrideWorld ?? progress.equippedWorld,
           trackSeed,
         })
           .then((ok) => {
             setScoreSubmittedNotice(
-              ok ? `✓ ¡Victoria Arcade guardada en el Ranking Online!` : '',
+              ok ? `✓ ¡Ronda Arcade guardada en el Ranking Online!` : '',
             );
           })
           .catch(() => setScoreSubmittedNotice(''));
       }
     },
-    [nickname, progress.equippedSkin, trackSeed],
+    [
+      arcadeCup,
+      nickname,
+      overrideWorld,
+      progress.equippedSkin,
+      progress.equippedWorld,
+      trackSeed,
+    ],
   );
 
   const initGame = useCallback(() => {
@@ -1394,6 +1525,9 @@ export default function App() {
         ? 'Fluido'
         : 'Alto';
   const myPlayerId = getPlayerId();
+  const activeArcadeRoundStages = arcadeCup
+    ? arcadeCup.rounds[arcadeCup.roundIndex]
+    : ARCADE_STAGES;
   const rivalRoster = isLiveRace
     ? roomMembers
         .filter((m) => m.playerId !== myPlayerId)
@@ -1403,7 +1537,14 @@ export default function App() {
           skinId: m.skinId,
           animalId: m.animalId,
         }))
-    : [];
+    : isArcadeMode && arcadeCup
+      ? arcadeCup.bots.map((b) => ({
+          playerId: b.playerId,
+          nickname: b.nickname,
+          skinId: b.skinId,
+          animalId: b.animalId,
+        }))
+      : [];
   const liveStandings = isLiveRace
     ? [
         {
@@ -1623,9 +1764,12 @@ export default function App() {
           trackSeed={trackSeed}
           raceGoalMeters={activeRaceGoal}
           arcadeMode={isArcadeMode && !isLiveRace}
+          arcadeStages={isArcadeMode && !isLiveRace ? activeArcadeRoundStages : undefined}
+          arcadeBots={isArcadeMode && !isLiveRace && arcadeCup ? arcadeCup.bots : undefined}
+          onArcadeStandings={isArcadeMode && !isLiveRace ? setLiveArcadeStandings : undefined}
           onArcadeWorldAdvance={handleArcadeWorldAdvance}
           onArcadeVictory={handleArcadeVictory}
-          rivalsRef={isLiveRace ? rivalsMapRef : undefined}
+          rivalsRef={isLiveRace || (isArcadeMode && arcadeCup) ? rivalsMapRef : undefined}
           rivalRoster={rivalRoster}
           lightningSlowTrigger={lightningSlowTrigger}
           incomingPower={incomingPower}
@@ -1759,9 +1903,16 @@ export default function App() {
                 <div className="w-full max-w-md rounded-full bg-[#1a0d07]/85 border border-amber-400/75 px-3 py-1.5 shadow-lg">
                   <div className="flex items-center justify-between text-[10px] font-black text-amber-200 mb-0.5">
                     <span>
-                      MUNDO {hud.arcadeStageIndex + 1}/5 · {activeWorld.emoji} {activeWorld.name}
+                      {arcadeCup ? `R${arcadeCup.roundIndex + 1}/3 · ` : ''}
+                      M{hud.arcadeStageIndex + 1}/{activeArcadeRoundStages.length} · {activeWorld.emoji}{' '}
+                      {activeWorld.name}
                     </span>
-                    <span className="tabular-nums">
+                    <span className="flex items-center gap-1.5 tabular-nums">
+                      {liveArcadeStandings.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#2e180c] text-[10px] font-black">
+                          {Math.max(1, liveArcadeStandings.findIndex((p) => p.isMe) + 1)}º/6
+                        </span>
+                      )}
                       {Math.min(hud.arcadeStageDist, hud.arcadeStageGoal)}/{hud.arcadeStageGoal}m
                     </span>
                   </div>
@@ -1775,8 +1926,8 @@ export default function App() {
                       />
                     </div>
                     <span className="absolute right-0 -top-1 text-xs">
-                      {hud.arcadeStageIndex < ARCADE_STAGES.length - 1
-                        ? `🌀${getWorldById(ARCADE_STAGES[hud.arcadeStageIndex + 1].worldId).emoji}`
+                      {hud.arcadeStageIndex < activeArcadeRoundStages.length - 1
+                        ? `🌀${getWorldById(activeArcadeRoundStages[hud.arcadeStageIndex + 1].worldId).emoji}`
                         : '🏁'}
                     </span>
                     <span
@@ -1825,37 +1976,43 @@ export default function App() {
           </div>
         )}
 
-        {/* 2 Character Power Buttons (Works in Arcade, Endless, AND Multiplayer!) + Live Emotes */}
+        {/* 2 Ergonomic Character Power Buttons arcing right above NITRO & SALTAR (thumb-friendly!) */}
         {gameState.status === 'PLAYING' &&
           !isGameMenuOpen &&
           !isHowToPlayOpen && (
-            <div className="absolute right-2 top-24 z-30 flex flex-col items-end gap-1.5 pointer-events-auto">
-              <button
-                type="button"
-                disabled={power1Cooldown > 0}
-                onClick={() => handleFireCharacterPower(1)}
-                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer transition-transform active:scale-95 ${
-                  power1Cooldown <= 0
-                    ? `${activeAnimalDef.power.btnClass} animate-pulse`
-                    : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
-                }`}>
-                {activeAnimalDef.power.emoji}{' '}
-                {power1Cooldown <= 0 ? activeAnimalDef.power.shortLabel : `${power1Cooldown}s`}
-              </button>
-              <button
-                type="button"
-                disabled={power2Cooldown > 0}
-                onClick={() => handleFireCharacterPower(2)}
-                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer transition-transform active:scale-95 ${
-                  power2Cooldown <= 0
-                    ? `${activeAnimalDef.power2.btnClass}`
-                    : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
-                }`}>
-                {activeAnimalDef.power2.emoji}{' '}
-                {power2Cooldown <= 0 ? activeAnimalDef.power2.shortLabel : `${power2Cooldown}s`}
-              </button>
+            <>
+              <div className="absolute right-3 bottom-24 sm:bottom-28 z-30 flex items-center gap-2 pointer-events-auto">
+                <button
+                  type="button"
+                  disabled={power1Cooldown > 0}
+                  onClick={() => handleFireCharacterPower(1)}
+                  className={`w-14 h-14 rounded-full border-2 flex flex-col items-center justify-center leading-none shadow-xl cursor-pointer transition-transform active:scale-90 ${
+                    power1Cooldown <= 0
+                      ? `${activeAnimalDef.power.btnClass}`
+                      : 'bg-[#2e180c]/80 text-amber-200/70 border-amber-500/40'
+                  }`}>
+                  <span className="text-lg">{activeAnimalDef.power.emoji}</span>
+                  <span className="text-[9px] font-black mt-0.5 tracking-tight">
+                    {power1Cooldown <= 0 ? activeAnimalDef.power.shortLabel : `${power1Cooldown}s`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={power2Cooldown > 0}
+                  onClick={() => handleFireCharacterPower(2)}
+                  className={`w-14 h-14 rounded-full border-2 flex flex-col items-center justify-center leading-none shadow-xl cursor-pointer transition-transform active:scale-90 -translate-y-2 ${
+                    power2Cooldown <= 0
+                      ? `${activeAnimalDef.power2.btnClass}`
+                      : 'bg-[#2e180c]/80 text-amber-200/70 border-amber-500/40'
+                  }`}>
+                  <span className="text-lg">{activeAnimalDef.power2.emoji}</span>
+                  <span className="text-[9px] font-black mt-0.5 tracking-tight">
+                    {power2Cooldown <= 0 ? activeAnimalDef.power2.shortLabel : `${power2Cooldown}s`}
+                  </span>
+                </button>
+              </div>
               {isLiveRace && (
-                <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
+                <div className="absolute right-2 top-28 z-30 flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40 pointer-events-auto">
                   {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
                     <button
                       key={em}
@@ -1867,7 +2024,7 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </div>
+            </>
           )}
 
         {/* Celebratory Live World Portal Transition Banner (Option B!) */}
@@ -2104,7 +2261,7 @@ export default function App() {
                 JUGAR ARCADE
               </span>
               <span className="text-[10px] font-extrabold text-[#4a2512]">
-                {bestArcadeStage >= 5 ? '🏆 5/5 Mundos Completados' : 'Sabana 800m → 5 Mundos'}
+                Copa Mejor de 3 · 4 Mundos al azar · 5 Rivales
               </span>
             </button>
 
@@ -3019,40 +3176,40 @@ export default function App() {
                 </div>
               </div>
             )}
-            {isArcadeMode && !isLiveRace && hud.arcadeStageGoal > 0 && (
-              <div className="absolute top-2 left-3 right-3 flex flex-col items-center gap-1 pointer-events-none z-20">
-                <div className="w-full max-w-md rounded-full bg-[#1a0d07]/85 border border-amber-400/75 px-3 py-1.5 shadow-lg">
-                  <div className="flex items-center justify-between text-[10px] font-black text-amber-200 mb-0.5">
-                    <span>
-                      MUNDO {hud.arcadeStageIndex + 1}/5 · {activeWorld.emoji} {activeWorld.name}
-                    </span>
-                    <span className="tabular-nums">
-                      {Math.min(hud.arcadeStageDist, hud.arcadeStageGoal)}/{hud.arcadeStageGoal}m
-                    </span>
-                  </div>
-                  <div className="relative w-full h-2.5 flex items-center">
-                    <div className="w-full h-1.5 rounded-full bg-amber-950/90 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-amber-400 via-cyan-400 to-fuchsia-400 transition-all duration-100"
-                        style={{
-                          width: `${Math.min(100, Math.round((hud.arcadeStageDist / hud.arcadeStageGoal) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="absolute right-0 -top-1 text-xs">
-                      {hud.arcadeStageIndex < ARCADE_STAGES.length - 1
-                        ? `🌀${getWorldById(ARCADE_STAGES[hud.arcadeStageIndex + 1].worldId).emoji}`
-                        : '🏁'}
-                    </span>
-                    <span
-                      className="absolute -top-1.5 -translate-x-1/2 text-sm transition-all duration-100 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]"
-                      style={{
-                        left: `${Math.min(92, Math.max(3, (hud.arcadeStageDist / hud.arcadeStageGoal) * 92))}%`,
-                      }}>
-                      {activeAnimalDef.emoji}
-                    </span>
-                  </div>
+            {isArcadeMode && !isLiveRace && arcadeCup && arcadeCup.lastStandings.length > 0 && (
+              <div className="w-full rounded-xl bg-[#2a1309]/95 border-2 border-amber-400/80 p-2.5 space-y-1.5">
+                <div className="text-xs font-black text-amber-300 text-center">
+                  {arcadeCup.cupChampion
+                    ? arcadeCup.cupChampion.isMe
+                      ? `🏆 ¡SOS CAMPEÓN DE LA COPA ARCADE! (+150 🍊)`
+                      : `🏆 CAMPEÓN DE LA COPA: ${arcadeCup.cupChampion.nickname}`
+                    : `🏁 PODIO RONDA ${arcadeCup.roundIndex + 1}/3 (Mejor de 3)`}
                 </div>
+                <div className="space-y-1">
+                  {arcadeCup.lastStandings.map((p, idx) => (
+                    <div
+                      key={p.playerId}
+                      className={`flex items-center justify-between text-xs font-extrabold px-2 py-0.5 rounded ${
+                        p.isMe ? 'bg-amber-400/25 text-yellow-200' : 'text-amber-100/85'
+                      }`}>
+                      <span>
+                        {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`}{' '}
+                        {p.isMe ? activeAnimalDef.emoji : p.emoji} {p.isMe ? `${nickname} (Vos)` : p.nickname}
+                      </span>
+                      <span className="tabular-nums text-[11px]">
+                        🏆 {arcadeCup.wins[p.playerId] ?? 0} {arcadeCup.wins[p.playerId] === 1 ? 'ronda' : 'rondas'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {!arcadeCup.cupChampion && arcadeCup.roundIndex < 2 && (
+                  <div className="text-[10px] font-bold text-cyan-200 text-center pt-0.5">
+                    Próxima Ronda:{' '}
+                    {arcadeCup.rounds[arcadeCup.roundIndex + 1]
+                      .map((st) => getWorldById(st.worldId).emoji)
+                      .join(' → ')}
+                  </div>
+                )}
               </div>
             )}
             {activeChallenge && !isLiveRace && (
@@ -3137,16 +3294,32 @@ export default function App() {
                           challenge: activeChallenge,
                           liveRace: false,
                         })
-                      : isArcadeMode
-                        ? handleStartArcade()
-                        : handleStartEndless()
+                      : isArcadeMode &&
+                          arcadeCup &&
+                          gameState.status === 'VICTORY' &&
+                          !arcadeCup.cupChampion &&
+                          arcadeCup.roundIndex < 2
+                        ? handleNextArcadeRound()
+                        : isArcadeMode
+                          ? handleStartArcade()
+                          : handleStartEndless()
                   }
                   autoFocus
                   data-testid="restart-button"
                   className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#2e180c] text-base sm:text-lg [@media(max-height:450px)]:text-sm font-black flex items-center justify-center gap-2 border-2 border-yellow-100 cursor-pointer"
                   style={{fontFamily: THEME.fontDisplay}}>
                   {activeChallenge ? <Swords size={18} /> : <RotateCw size={18} />}
-                  {activeChallenge ? 'REINTENTAR RETO' : 'JUGAR DE NUEVO'}
+                  {activeChallenge
+                    ? 'REINTENTAR RETO'
+                    : isArcadeMode &&
+                        arcadeCup &&
+                        gameState.status === 'VICTORY' &&
+                        !arcadeCup.cupChampion &&
+                        arcadeCup.roundIndex < 2
+                      ? `▶ SIGUIENTE RONDA (${arcadeCup.roundIndex + 2}/3)`
+                      : isArcadeMode && arcadeCup?.cupChampion
+                        ? '🏆 NUEVA COPA ARCADE'
+                        : 'JUGAR DE NUEVO'}
                 </button>
               )}
               <div className="w-full grid grid-cols-2 gap-2">

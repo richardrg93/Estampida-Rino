@@ -44,6 +44,8 @@ import {
   getSkinById,
   isPupVehicle,
   type AnimalId,
+  type ArcadeBotDef,
+  type ArcadeStageDef,
   type RhinoSkinDef,
   type RhinoSkinId,
   type RivalPowerDef,
@@ -222,6 +224,17 @@ interface SceneProps {
   trackSeed: number;
   raceGoalMeters?: number;
   arcadeMode?: boolean;
+  arcadeStages?: ArcadeStageDef[];
+  arcadeBots?: ArcadeBotDef[];
+  onArcadeStandings?: (
+    standings: Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      distance: number;
+      isMe: boolean;
+    }>,
+  ) => void;
   onArcadeWorldAdvance?: (
     nextWorldId: WorldThemeId,
     nextStageIdx: number,
@@ -231,6 +244,13 @@ interface SceneProps {
     finalScore: number,
     totalDistance: number,
     grandPrizeFruits: number,
+    standings?: Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      distance: number;
+      isMe: boolean;
+    }>,
   ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
@@ -518,6 +538,9 @@ function Scene({
   trackSeed,
   raceGoalMeters = 0,
   arcadeMode = false,
+  arcadeStages,
+  arcadeBots,
+  onArcadeStandings,
   onArcadeWorldAdvance,
   onArcadeVictory,
   rivalsRef,
@@ -623,6 +646,69 @@ function Scene({
   const waveRngRef = useRef<() => number>(createSeededRng(trackSeed || 1337));
   const nextMilestoneDistRef = useRef(getConfig('gauntletInterval'));
   const finishSpawnedRef = useRef(false);
+  const activeArcadeStages = arcadeStages && arcadeStages.length > 0 ? arcadeStages : ARCADE_STAGES;
+  const botStatesRef = useRef<
+    Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      skillBias: number;
+      x: number;
+      targetX: number;
+      y: number;
+      vy: number;
+      dist: number;
+      slowTimer: number;
+      laneTimer: number;
+      phase: number;
+    }>
+  >([]);
+  const botPushTimerRef = useRef(0);
+
+  useEffect(() => {
+    if (!arcadeMode || !arcadeBots || arcadeBots.length === 0) {
+      botStatesRef.current = [];
+      return;
+    }
+    const lanes = [-3.6, 0, 3.6];
+    botStatesRef.current = arcadeBots.map((b, idx) => ({
+      playerId: b.playerId,
+      nickname: b.nickname,
+      emoji: b.emoji,
+      skillBias: b.skillBias,
+      x: lanes[idx % 3],
+      targetX: lanes[idx % 3],
+      y: 0,
+      vy: 0,
+      dist: 3 + idx * 2.5,
+      slowTimer: 0,
+      laneTimer: 1.0 + idx * 0.4,
+      phase: idx * 1.37,
+    }));
+  }, [arcadeMode, arcadeBots]);
+
+  const computeArcadeStandings = useCallback(() => {
+    const s = simRef.current;
+    const list = [
+      {
+        playerId: 'me',
+        nickname: 'Vos',
+        emoji: '⭐',
+        distance: Math.floor(s.distance),
+        isMe: true,
+      },
+      ...botStatesRef.current.map((b) => ({
+        playerId: b.playerId,
+        nickname: b.nickname,
+        emoji: b.emoji,
+        distance: Math.floor(b.dist),
+        isMe: false,
+      })),
+    ];
+    list.sort((a, b) => b.distance - a.distance);
+    return list;
+  }, []);
+
   const arcadeStageIdxRef = useRef(0);
   const arcadeStageStartDistRef = useRef(0);
   const arcadePortalSpawnedRef = useRef(false);
@@ -936,7 +1022,7 @@ function Scene({
           ? Math.max(0, Math.floor(s.distance - arcadeStageStartDistRef.current))
           : 0,
         arcadeStageGoal: arcadeMode
-          ? (ARCADE_STAGES[arcadeStageIdxRef.current]?.goalMeters ?? 800)
+          ? (activeArcadeStages[arcadeStageIdxRef.current]?.goalMeters ?? 400)
           : 0,
       });
     },
@@ -1726,13 +1812,66 @@ function Scene({
         lastMissionDistStepRef.current = distStep;
       }
 
-      // Modo Arcade: Live 3D World Portals (Option B: seamless world switch without stopping!)
+      // Local 5-Bot AI simulation for Arcade Cup (60 FPS, zero network, ±19m elastic pack!)
+      if (arcadeMode && rivalsRef && botStatesRef.current.length > 0 && !s.ended) {
+        const lanes = [-3.6, 0, 3.6];
+        const baseStep = s.speed * 0.48 * dt;
+        const nowMs = Date.now();
+        for (const bot of botStatesRef.current) {
+          if (bot.slowTimer > 0) bot.slowTimer = Math.max(0, bot.slowTimer - dt);
+          const wave = Math.sin(tClock * 0.65 + bot.phase) * 0.055;
+          const speedMultBot = bot.slowTimer > 0 ? 0.52 : 1 + bot.skillBias + wave;
+          bot.dist += baseStep * speedMultBot;
+          // Elastic pack rubber-banding so all 5 bots stay visibly battling within ±19m!
+          const gap = bot.dist - s.distance;
+          if (gap > 19) bot.dist = s.distance + 19 - (gap - 19) * 0.25;
+          else if (gap < -17) bot.dist = s.distance - 17 + (-17 - gap) * 0.35;
+
+          bot.laneTimer -= dt;
+          if (bot.laneTimer <= 0) {
+            bot.laneTimer = 1.3 + Math.random() * 1.5;
+            bot.targetX = lanes[Math.floor(Math.random() * 3)];
+            if (bot.y <= 0.01 && Math.random() < 0.28) {
+              bot.vy = 11.5;
+            }
+          }
+          bot.x = approach(bot.x, bot.targetX, 6.5, dt);
+          if (bot.y > 0 || bot.vy > 0) {
+            bot.y += bot.vy * dt;
+            bot.vy -= 30 * dt;
+            if (bot.y < 0) {
+              bot.y = 0;
+              bot.vy = 0;
+            }
+          }
+          rivalsRef.current.set(bot.playerId, {
+            playerId: bot.playerId,
+            nickname: bot.nickname,
+            skinId: 'classic',
+            x: bot.x,
+            y: bot.y,
+            distance: bot.dist,
+            score: Math.floor(bot.dist * 12),
+            hearts: 5,
+            stampede: false,
+            ended: false,
+            updatedAt: nowMs,
+          });
+        }
+        botPushTimerRef.current += dt;
+        if (botPushTimerRef.current >= 0.22) {
+          botPushTimerRef.current = 0;
+          onArcadeStandings?.(computeArcadeStandings());
+        }
+      }
+
+      // Modo Arcade: Live 3D World Portals (4 random non-repeating worlds per round!)
       if (arcadeMode && raceGoalMeters <= 0 && !s.ended) {
         const curIdx = arcadeStageIdxRef.current;
-        const stage = ARCADE_STAGES[curIdx];
+        const stage = activeArcadeStages[curIdx];
         if (stage) {
           const stageDist = s.distance - arcadeStageStartDistRef.current;
-          const isFinalStage = curIdx >= ARCADE_STAGES.length - 1;
+          const isFinalStage = curIdx >= activeArcadeStages.length - 1;
           if (!arcadePortalSpawnedRef.current && stageDist >= stage.goalMeters - 55) {
             arcadePortalSpawnedRef.current = true;
             const portalZ = -((stage.goalMeters - stageDist) / 0.48);
@@ -1742,19 +1881,22 @@ function Scene({
             setObstaclesState([...obstaclesDataRef.current]);
             pushToast(
               isFinalStage
-                ? '🏁 ¡META FINAL DEL MODO ARCADE!'
+                ? '🏁 ¡META FINAL DE LA RONDA!'
                 : '🌀 ¡PORTAL AL SIGUIENTE MUNDO!',
               'gold',
             );
           }
           if (stageDist >= stage.goalMeters) {
             if (!isFinalStage) {
-              const reward = stage.rewardFruits;
+              const standingsNow = computeArcadeStandings();
+              const myRank = Math.max(1, standingsNow.findIndex((p) => p.isMe) + 1);
+              const rankBonus = myRank === 1 ? 25 : myRank === 2 ? 15 : myRank === 3 ? 10 : 0;
+              const reward = stage.rewardFruits + rankBonus;
               const nextIdx = curIdx + 1;
               arcadeStageIdxRef.current = nextIdx;
               arcadeStageStartDistRef.current = s.distance;
               arcadePortalSpawnedRef.current = false;
-              const nextStage = ARCADE_STAGES[nextIdx];
+              const nextStage = activeArcadeStages[nextIdx];
 
               // Reward, +1 heart, 2.5s safe grace & clear hazards right behind the portal!
               s.hearts = Math.min(s.maxHearts, s.hearts + 1);
@@ -1785,18 +1927,20 @@ function Scene({
                 s.rhinoX,
                 2.6,
                 0,
-                `🌀 ¡MUNDO ${nextIdx + 1}/5!`,
+                `🌀 ¡MUNDO ${nextIdx + 1}/${activeArcadeStages.length}!`,
                 'surge',
-                `+${reward} 🍊 · +1 ♥`,
+                `${myRank}º · +${reward} 🍊 · +1 ♥`,
               );
               onArcadeWorldAdvance?.(nextStage.worldId, nextIdx, reward);
               pushHud('');
             } else {
-              // 🏆 GRAND FINALE: Beat Mundo 5 (Ciudad Neón)!
+              // 🏆 ROUND FINISH: Completed World 4/4!
               s.ended = true;
               s.finishedRace = true;
-              const grandPrize = stage.rewardFruits;
-              const finalScore = Math.floor(s.scoreFloat) + 2000;
+              const finalStandings = computeArcadeStandings();
+              const myRank = Math.max(1, finalStandings.findIndex((p) => p.isMe) + 1);
+              const grandPrize = stage.rewardFruits + (myRank === 1 ? 40 : myRank === 2 ? 20 : 10);
+              const finalScore = Math.floor(s.scoreFloat) + (myRank === 1 ? 1500 : 800);
               s.scoreFloat = finalScore;
               s.runFruits += grandPrize;
               onEarnFruits(grandPrize);
@@ -1805,7 +1949,7 @@ function Scene({
               spawnDust(s.rhinoX, 0.8, 0, 30, '#fde047', 2.1, 1.5);
               gameAudio.playPowerupChime();
               haptics.stampede();
-              onArcadeVictory?.(finalScore, Math.floor(s.distance), grandPrize);
+              onArcadeVictory?.(finalScore, Math.floor(s.distance), grandPrize, finalStandings);
               pushHud('');
               setGameState((prev) => ({
                 ...prev,
@@ -2657,7 +2801,7 @@ function Scene({
         } else if (worldId === 'jungle') {
           m.y -= 9.5 * dt;
           if (m.y < 0.3) m.y = 8.2;
-        } else if (worldId === 'volcano') {
+        } else if (worldId === 'volcano' || worldId === 'ocean') {
           m.y += 2.6 * dt;
           if (m.y > 7.8) m.y = 0.4;
         }
@@ -2726,8 +2870,26 @@ function Scene({
       }
     }
 
+    // In Arcade Cup, Powers ALSO zap & slow nearby AI Bots ahead so you can overtake them!
+    let hitBotName = '';
+    if (arcadeMode && botStatesRef.current.length > 0) {
+      for (const bot of botStatesRef.current) {
+        if (bot.dist >= s.distance - 3 && bot.dist <= s.distance + 24) {
+          if (isWide || Math.abs(bot.x - s.rhinoX) < 3.4) {
+            bot.slowTimer = 2.4;
+            bot.dist = Math.max(s.distance - 4, bot.dist - 3.6);
+            if (!hitBotName) hitBotName = bot.nickname;
+          }
+        }
+      }
+    }
+
     // Apply special Poder 2 utility effects!
-    let subLabel = cleared > 0 ? `+${cleared * 35} PTS` : '¡PISTA LIMPIA!';
+    let subLabel = hitBotName
+      ? `¡FRENASTE A ${hitBotName.toUpperCase()}!`
+      : cleared > 0
+        ? `+${cleared * 35} PTS`
+        : '¡PISTA LIMPIA!';
     if (p.arcadeEffect === 'shield_blast') {
       s.shieldActive = true;
       subLabel = '🛡️ ¡ESCUDO ACTIVO!';
@@ -3565,6 +3727,9 @@ export function Game({
   trackSeed,
   raceGoalMeters = 0,
   arcadeMode = false,
+  arcadeStages,
+  arcadeBots,
+  onArcadeStandings,
   onArcadeWorldAdvance,
   onArcadeVictory,
   rivalsRef,
@@ -3601,6 +3766,17 @@ export function Game({
   trackSeed: number;
   raceGoalMeters?: number;
   arcadeMode?: boolean;
+  arcadeStages?: ArcadeStageDef[];
+  arcadeBots?: ArcadeBotDef[];
+  onArcadeStandings?: (
+    standings: Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      distance: number;
+      isMe: boolean;
+    }>,
+  ) => void;
   onArcadeWorldAdvance?: (
     nextWorldId: WorldThemeId,
     nextStageIdx: number,
@@ -3610,6 +3786,13 @@ export function Game({
     finalScore: number,
     totalDistance: number,
     grandPrizeFruits: number,
+    standings?: Array<{
+      playerId: string;
+      nickname: string;
+      emoji: string;
+      distance: number;
+      isMe: boolean;
+    }>,
   ) => void;
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
@@ -3741,6 +3924,9 @@ export function Game({
                 trackSeed={trackSeed}
                 raceGoalMeters={raceGoalMeters}
                 arcadeMode={arcadeMode}
+                arcadeStages={arcadeStages}
+                arcadeBots={arcadeBots}
+                onArcadeStandings={onArcadeStandings}
                 onArcadeWorldAdvance={onArcadeWorldAdvance}
                 onArcadeVictory={onArcadeVictory}
                 rivalsRef={rivalsRef}
