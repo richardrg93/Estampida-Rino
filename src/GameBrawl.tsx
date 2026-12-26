@@ -293,8 +293,8 @@ function BrawlScene({
         vz: 0,
         vy: 0,
         facing: 0,
-        hp: 100,
-        maxHp: 100,
+        hp: 180,
+        maxHp: 180,
         shield: activeAnimal === 'stego' || activeAnimal === 'pup_fire',
         alive: true,
         attackCd: 0,
@@ -410,7 +410,7 @@ function BrawlScene({
       return;
     }
     victim.hp = Math.max(0, victim.hp - dmg);
-    victim.hurtTimer = 0.28;
+    victim.hurtTimer = victim.isPlayer ? 0.78 : 0.28;
     victim.vx += kbX;
     victim.vz += kbZ;
     if (slow) victim.slowTimer = 1.6;
@@ -436,7 +436,7 @@ function BrawlScene({
 
   const fireMelee = (f: FighterSim) => {
     if (f.attackCd > 0 || !f.alive) return;
-    f.attackCd = 0.48;
+    f.attackCd = f.isPlayer ? 0.45 : 1.15;
     f.dashTimer = 0.22;
     const dirX = -Math.sin(f.facing);
     const dirZ = -Math.cos(f.facing);
@@ -447,6 +447,7 @@ function BrawlScene({
       gameAudio.playFlipWhoosh();
       haptics.tap();
     }
+    const meleeDmg = f.isPlayer ? 24 : 10;
     for (const other of simMapRef.current.values()) {
       if (other.id === f.id || !other.alive) continue;
       const dx = other.x - f.x;
@@ -455,7 +456,7 @@ function BrawlScene({
       if (dist < 4.1) {
         const nx = dist > 0.01 ? dx / dist : dirX;
         const nz = dist > 0.01 ? dz / dist : dirZ;
-        applyHit(f, other, 22, nx * 15, nz * 15);
+        applyHit(f, other, meleeDmg, nx * 14, nz * 14);
       }
     }
   };
@@ -463,7 +464,7 @@ function BrawlScene({
   const firePower1 = (f: FighterSim) => {
     if (f.p1Cd > 0 || !f.alive) return;
     const p = getAnimalById(f.animalId).power;
-    f.p1Cd = 5.0;
+    f.p1Cd = f.isPlayer ? 4.5 : 7.5;
     const dirX = -Math.sin(f.facing);
     const dirZ = -Math.cos(f.facing);
     projRef.current.push({
@@ -471,11 +472,11 @@ function BrawlScene({
       ownerId: f.id,
       x: f.x + dirX * 1.8,
       z: f.z + dirZ * 1.8,
-      vx: dirX * 26,
-      vz: dirZ * 26,
+      vx: dirX * (f.isPlayer ? 27 : 21),
+      vz: dirZ * (f.isPlayer ? 27 : 21),
       color: p.vfxColor,
       radius: 1.05,
-      damage: 28,
+      damage: f.isPlayer ? 30 : 12,
       life: 1.4,
     });
     setProjectiles([...projRef.current]);
@@ -489,12 +490,12 @@ function BrawlScene({
   const firePower2 = (f: FighterSim) => {
     if (f.p2Cd > 0 || !f.alive) return;
     const p2 = getAnimalById(f.animalId).power2;
-    f.p2Cd = 10.0;
+    f.p2Cd = f.isPlayer ? 9.0 : 14.0;
     spawnWave(f.x, f.z, p2.vfxColor, 7.2);
     if (p2.arcadeEffect === 'shield_blast') {
       f.shield = true;
     } else if (p2.arcadeEffect === 'fruit_rain') {
-      f.hp = Math.min(f.maxHp, f.hp + 25);
+      f.hp = Math.min(f.maxHp, f.hp + 35);
     } else if (p2.arcadeEffect === 'turbo_blast' || p2.arcadeEffect === 'magnet_hop') {
       f.vy = 10.5;
     }
@@ -503,6 +504,7 @@ function BrawlScene({
       haptics.stampede();
       emitToast(`${p2.emoji} ¡SÚPER ${p2.name.toUpperCase()}!`);
     }
+    const superDmg = f.isPlayer ? 36 : 15;
     for (const other of simMapRef.current.values()) {
       if (other.id === f.id || !other.alive) continue;
       const dx = other.x - f.x;
@@ -511,7 +513,7 @@ function BrawlScene({
       if (dist < 7.2) {
         const nx = dist > 0.01 ? dx / dist : 1;
         const nz = dist > 0.01 ? dz / dist : 0;
-        applyHit(f, other, 34, nx * 21, nz * 21, true);
+        applyHit(f, other, superDmg, nx * 20, nz * 20, true);
       }
     }
   };
@@ -710,12 +712,12 @@ function BrawlScene({
 
     // 3. Spawn & Collect Arena Pickups
     pickupTimerRef.current -= dt;
-    if (pickupTimerRef.current <= 0 && pickupsRef.current.filter((p) => p.active).length < 3) {
-      pickupTimerRef.current = 5.5;
+    if (pickupTimerRef.current <= 0 && pickupsRef.current.filter((p) => p.active).length < 4) {
+      pickupTimerRef.current = 3.5;
       const ang = Math.random() * Math.PI * 2;
       const rad = 3 + Math.random() * (ARENA_RADIUS - 6);
       const roll = Math.random();
-      const kind: PickupSim['kind'] = roll < 0.5 ? 'heal' : roll < 0.8 ? 'power' : 'fruit';
+      const kind: PickupSim['kind'] = roll < 0.6 ? 'heal' : roll < 0.85 ? 'power' : 'fruit';
       pickupsRef.current.push({
         id: nextIdRef.current++,
         kind,
@@ -731,15 +733,15 @@ function BrawlScene({
       if (!pk.active) continue;
       for (const f of fighters) {
         if (!f.alive) continue;
-        if (Math.hypot(f.x - pk.x, f.z - pk.z) < 2.0) {
+        if (Math.hypot(f.x - pk.x, f.z - pk.z) < 2.1) {
           pk.active = false;
           pickupsRef.current.splice(i, 1);
           pkChanged = true;
           if (pk.kind === 'heal') {
-            f.hp = Math.min(f.maxHp, f.hp + 30);
+            f.hp = Math.min(f.maxHp, f.hp + 45);
             if (f.isPlayer) {
               gameAudio.playPowerupChime();
-              emitToast('🍎 +30 VIDA');
+              emitToast('🍎 +45 VIDA');
             }
           } else if (pk.kind === 'power') {
             f.p1Cd = 0;
@@ -993,8 +995,8 @@ export function GameBrawl({
   const [joyKnob, setJoyKnob] = useState({x: 0, y: 0});
   const joyOriginRef = useRef<{x: number; y: number; pointerId: number} | null>(null);
   const [hud, setHud] = useState<BrawlHudState>({
-    playerHp: 100,
-    playerMaxHp: 100,
+    playerHp: 180,
+    playerMaxHp: 180,
     playerShield: false,
     aliveCount: subMode === 'duel' ? 2 : 5,
     totalCount: subMode === 'duel' ? 2 : 5,
