@@ -92,6 +92,7 @@ import {
   type AnimalId,
   type PlayerProgress,
   type RhinoSkinId,
+  type RivalPowerDef,
   type UpgradeKey,
   type WorldThemeId,
 } from './utils/shop';
@@ -258,6 +259,13 @@ export default function App() {
     name: string;
   } | null>(null);
   const [lightningCooldown, setLightningCooldown] = useState<number>(0);
+  const [power1Cooldown, setPower1Cooldown] = useState<number>(0);
+  const [power2Cooldown, setPower2Cooldown] = useState<number>(0);
+  const [playerPowerTrigger, setPlayerPowerTrigger] = useState<{
+    seq: number;
+    slot: 1 | 2;
+    def: RivalPowerDef;
+  } | null>(null);
   const [toxicFartBanner, setToxicFartBanner] = useState<string>('');
   const toxicFartTimerRef = useRef<number | null>(null);
   const [emoteToast, setEmoteToast] = useState<string>('');
@@ -903,6 +911,66 @@ export default function App() {
       });
     },
     [raceMode, raceWorldChoice, raceGoalMeters, startRun],
+  );
+
+  // Tick Character Power 1 & Power 2 cooldowns every second in ALL modes (Arcade, Endless & Multiplayer!)
+  useEffect(() => {
+    if (gameState.status !== 'PLAYING' || (power1Cooldown <= 0 && power2Cooldown <= 0)) return;
+    const tid = window.setTimeout(() => {
+      setPower1Cooldown((c) => Math.max(0, c - 1));
+      setPower2Cooldown((c) => Math.max(0, c - 1));
+    }, 1000);
+    return () => window.clearTimeout(tid);
+  }, [gameState.status, power1Cooldown, power2Cooldown]);
+
+  const handleFireCharacterPower = useCallback(
+    (slot: 1 | 2) => {
+      if (gameState.status !== 'PLAYING') return;
+      if (slot === 1 && power1Cooldown > 0) return;
+      if (slot === 2 && power2Cooldown > 0) return;
+      const charDef = getAnimalById(progress.equippedAnimal);
+      const p = slot === 1 ? charDef.power : charDef.power2;
+      if (slot === 1) setPower1Cooldown(p.cooldownSec);
+      else setPower2Cooldown(p.cooldownSec);
+
+      // Fire 3D beam/wave & clear obstacles in Arcade, Endless, AND Multiplayer!
+      setPlayerPowerTrigger((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        slot,
+        def: p,
+      }));
+
+      // If in a Live Multiplayer race, ALSO fire the sabotage attack at the leading rival!
+      if (isLiveRace && roomRef.current) {
+        const leader = liveRivalsSnapshot
+          .filter((r) => !r.ended)
+          .sort((a, b) => b.distance - a.distance)[0];
+        if (leader) {
+          roomRef.current.sendSabotage(
+            nickname,
+            p.id,
+            leader.playerId,
+            p.emoji,
+            p.name,
+          );
+          setEmoteToast(`${p.emoji} ¡${p.name.toUpperCase()} A ${leader.nickname}!`);
+          if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+          emoteTimerRef.current = window.setTimeout(() => {
+            setEmoteToast('');
+            emoteTimerRef.current = null;
+          }, 2000);
+        }
+      }
+    },
+    [
+      gameState.status,
+      isLiveRace,
+      liveRivalsSnapshot,
+      nickname,
+      power1Cooldown,
+      power2Cooldown,
+      progress.equippedAnimal,
+    ],
   );
 
   // Tick Lightning sabotage cooldown every second during live races
@@ -1561,6 +1629,7 @@ export default function App() {
           rivalRoster={rivalRoster}
           lightningSlowTrigger={lightningSlowTrigger}
           incomingPower={incomingPower}
+          playerPowerTrigger={playerPowerTrigger}
           onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
           onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
           onMissionEvent={handleMissionEvent}
@@ -1756,35 +1825,48 @@ export default function App() {
           </div>
         )}
 
-        {/* Compact Live Race Emote + Lightning Sabotage Bar (top-right during race!) */}
-        {isLiveRace &&
-          gameState.status === 'PLAYING' &&
+        {/* 2 Character Power Buttons (Works in Arcade, Endless, AND Multiplayer!) + Live Emotes */}
+        {gameState.status === 'PLAYING' &&
           !isGameMenuOpen &&
           !isHowToPlayOpen && (
             <div className="absolute right-2 top-24 z-30 flex flex-col items-end gap-1.5 pointer-events-auto">
               <button
                 type="button"
-                disabled={lightningCooldown > 0}
-                onClick={handleFireLightning}
-                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer ${
-                  lightningCooldown <= 0
+                disabled={power1Cooldown > 0}
+                onClick={() => handleFireCharacterPower(1)}
+                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer transition-transform active:scale-95 ${
+                  power1Cooldown <= 0
                     ? `${activeAnimalDef.power.btnClass} animate-pulse`
                     : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
                 }`}>
                 {activeAnimalDef.power.emoji}{' '}
-                {lightningCooldown <= 0 ? activeAnimalDef.power.shortLabel : `${lightningCooldown}s`}
+                {power1Cooldown <= 0 ? activeAnimalDef.power.shortLabel : `${power1Cooldown}s`}
               </button>
-              <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
-                {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
-                  <button
-                    key={em}
-                    type="button"
-                    onClick={() => handleSendEmote(em)}
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 active:scale-90 text-base flex items-center justify-center cursor-pointer">
-                    {em}
-                  </button>
-                ))}
-              </div>
+              <button
+                type="button"
+                disabled={power2Cooldown > 0}
+                onClick={() => handleFireCharacterPower(2)}
+                className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer transition-transform active:scale-95 ${
+                  power2Cooldown <= 0
+                    ? `${activeAnimalDef.power2.btnClass}`
+                    : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
+                }`}>
+                {activeAnimalDef.power2.emoji}{' '}
+                {power2Cooldown <= 0 ? activeAnimalDef.power2.shortLabel : `${power2Cooldown}s`}
+              </button>
+              {isLiveRace && (
+                <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
+                  {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => handleSendEmote(em)}
+                      className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 active:scale-90 text-base flex items-center justify-center cursor-pointer">
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -2451,9 +2533,13 @@ export default function App() {
                           <div className="text-[11px] font-bold text-emerald-300 leading-snug">
                             {selectedChar.perk}
                           </div>
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#221007]/85 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 w-fit">
-                            <span>⚔️ {selectedChar.power.emoji} {selectedChar.power.name}:</span>
-                            <span className="text-amber-100/90 font-bold">{selectedChar.power.desc}</span>
+                          <div className="flex flex-col gap-0.5">
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#221007]/85 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 w-fit">
+                              <span>1️⃣ {selectedChar.power.emoji} {selectedChar.power.name}</span>
+                            </div>
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#221007]/85 border border-fuchsia-400/50 text-[10px] font-extrabold text-fuchsia-200 w-fit">
+                              <span>2️⃣ {selectedChar.power2.emoji} {selectedChar.power2.name}</span>
+                            </div>
                           </div>
                         </div>
                       </div>

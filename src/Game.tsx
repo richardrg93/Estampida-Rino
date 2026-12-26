@@ -46,6 +46,7 @@ import {
   type AnimalId,
   type RhinoSkinDef,
   type RhinoSkinId,
+  type RivalPowerDef,
   type WorldThemeDef,
   type WorldThemeId,
 } from './utils/shop';
@@ -240,6 +241,11 @@ interface SceneProps {
     fromNickname: string;
     emoji: string;
     name: string;
+  } | null;
+  playerPowerTrigger?: {
+    seq: number;
+    slot: 1 | 2;
+    def: RivalPowerDef;
   } | null;
   onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
@@ -518,6 +524,7 @@ function Scene({
   rivalRoster,
   lightningSlowTrigger = 0,
   incomingPower = null,
+  playerPowerTrigger = null,
   onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
@@ -596,6 +603,10 @@ function Scene({
   const moteMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const landingRingRef = useRef<THREE.Mesh>(null);
   const landingRingMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const powerWaveRef = useRef<THREE.Group>(null);
+  const powerBeamMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const powerCoreMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const powerVfxRef = useRef({timer: 0, maxTimer: 0.72, wide: false, x: 0});
 
   // Shared mutable intensity refs read by campfires & hazard warning strips
   const nightFactorRef = useRef(0);
@@ -2419,6 +2430,29 @@ function Scene({
       }
     }
 
+    // 3D Character Power Beam / Wide Wave VFX (Water Jet, Lightning, Tornado, etc.!)
+    const pv = powerVfxRef.current;
+    if (powerWaveRef.current && powerBeamMatRef.current && powerCoreMatRef.current) {
+      if (pv.timer > 0) {
+        pv.timer = Math.max(0, pv.timer - dt);
+        const prog = 1 - pv.timer / pv.maxTimer;
+        powerWaveRef.current.visible = true;
+        const len = 6 + prog * 34;
+        const width = pv.wide ? 4.2 + prog * 4.5 : 1.05 + Math.sin(prog * Math.PI) * 0.55;
+        powerWaveRef.current.position.set(
+          pv.wide ? 0 : s.rhinoX,
+          s.rhinoY + 1.05,
+          -1.5 - len * 0.5,
+        );
+        powerWaveRef.current.scale.set(width, pv.wide ? 1.5 : 1.05, len);
+        const alpha = Math.max(0, (1 - prog * prog) * 0.82);
+        powerBeamMatRef.current.opacity = alpha;
+        powerCoreMatRef.current.opacity = Math.min(1, alpha * 1.15);
+      } else {
+        powerWaveRef.current.visible = false;
+      }
+    }
+
     // Update camera with smooth tracking, Stampede / Surge FOV widen & shake
     const aspect = size.width / Math.max(1, size.height);
     const fovBoost = s.stampedeActive
@@ -2646,6 +2680,88 @@ function Scene({
       mMesh.instanceMatrix.needsUpdate = true;
     }
   }
+
+  // Outgoing Player Character Power (works in Arcade, Endless, AND Multiplayer!)
+  const lastPlayerPowerSeqRef = useRef(0);
+  useEffect(() => {
+    if (!playerPowerTrigger || playerPowerTrigger.seq === lastPlayerPowerSeqRef.current) return;
+    lastPlayerPowerSeqRef.current = playerPowerTrigger.seq;
+    const s = simRef.current;
+    if (s.ended) return;
+
+    const p = playerPowerTrigger.def;
+    const isWide = p.arcadeEffect !== 'lane_blast';
+    const xRadius = isWide ? 7.6 : 2.45;
+
+    // Trigger visible 3D Beam / Wide Wave VFX
+    powerVfxRef.current = {
+      timer: isWide ? 0.85 : 0.68,
+      maxTimer: isWide ? 0.85 : 0.68,
+      wide: isWide,
+      x: s.rhinoX,
+    };
+    if (powerBeamMatRef.current) powerBeamMatRef.current.color.set(p.vfxColor);
+    if (powerCoreMatRef.current) powerCoreMatRef.current.color.set('#ffffff');
+
+    // Blast & destroy obstacles ahead along the road!
+    let cleared = 0;
+    const keepKinds = new Set<ObstacleKind>([
+      'fruit',
+      'heartPickup',
+      'magnetPickup',
+      'worldPortal',
+      'finishLine',
+      'ramp',
+      'trampoline',
+    ]);
+    for (const obs of obstaclesDataRef.current) {
+      if (obs.smashed || keepKinds.has(obs.kind)) continue;
+      if (obs.z < 2.5 && obs.z > -44 && Math.abs(obs.x - s.rhinoX) < xRadius) {
+        obs.smashed = true;
+        cleared++;
+        s.smashedCount++;
+        s.scoreFloat += 35;
+        spawnDebris(obs.x, Math.max(0.8, obs.y + 0.6), obs.z, obs.kind, 6, 1.0);
+        spawnDust(obs.x, 1.0, obs.z, 6, p.vfxColor, 1.35, 1.15);
+      }
+    }
+
+    // Apply special Poder 2 utility effects!
+    let subLabel = cleared > 0 ? `+${cleared * 35} PTS` : '¡PISTA LIMPIA!';
+    if (p.arcadeEffect === 'shield_blast') {
+      s.shieldActive = true;
+      subLabel = '🛡️ ¡ESCUDO ACTIVO!';
+    } else if (p.arcadeEffect === 'turbo_blast') {
+      s.surgeTimer = Math.max(s.surgeTimer, 2.2);
+      subLabel = '🚀 ¡TURBO ACTIVO!';
+    } else if (p.arcadeEffect === 'magnet_hop') {
+      s.magnetTimer = Math.max(s.magnetTimer, 5.5);
+      s.rhinoVy = Math.max(s.rhinoVy, 12.5);
+      s.grounded = false;
+      subLabel = '🧲 ¡IMÁN + VUELO!';
+    } else if (p.arcadeEffect === 'fruit_rain') {
+      const laneX = Math.round(s.rhinoX / 3.6) * 3.6;
+      const fruits = [-14, -19, -24, -29].map((z) => makeObs('fruit', laneX, z));
+      obstaclesDataRef.current.push(...fruits);
+      subLabel = '🍎 ¡LLUVIA DE FRUTAS!';
+    } else if (p.arcadeEffect === 'fury_blast') {
+      s.fury = Math.min(100, s.fury + 30);
+      subLabel = '⚡ +30% FURIA';
+    } else if (p.arcadeEffect === 'score_blast') {
+      s.scoreFloat += 150;
+      subLabel = '👑 +150 PTS';
+    }
+
+    if (cleared > 0 || p.arcadeEffect === 'fruit_rain') {
+      setObstaclesState([...obstaclesDataRef.current]);
+    }
+    s.shakeTime = Math.max(s.shakeTime, isWide ? 0.34 : 0.2);
+    s.shakeAmp = Math.max(s.shakeAmp, isWide ? 0.36 : 0.22);
+    spawnDust(s.rhinoX, s.rhinoY + 1.0, -2.5, isWide ? 22 : 14, p.vfxColor, 1.8, 1.3);
+    gameAudio.playPowerupChime();
+    haptics.smash(isWide);
+    emitWorldPopup(s.rhinoX, s.rhinoY + 2.5, -2, `${p.emoji} ¡${p.name.toUpperCase()}!`, 'surge', subLabel);
+  }, [playerPowerTrigger, emitWorldPopup, makeObs, spawnDebris, spawnDust]);
 
   // Incoming Rival Character Power effect (rocks, spikes, tornado, water jet, bubbles, frost, lightning, etc.)!
   const lastPowerSeqRef = useRef(0);
@@ -2964,6 +3080,33 @@ function Scene({
           depthWrite={false}
         />
       </mesh>
+
+      {/* 3D Character Power Jet / Wide Wave Mesh (Water Jet, Lightning, Tornado, etc.) */}
+      <group ref={powerWaveRef} visible={false}>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.42, 0.68, 1, 10, 1, true]} />
+          <meshBasicMaterial
+            ref={powerBeamMatRef}
+            color="#38bdf8"
+            transparent
+            opacity={0.78}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.18, 0.3, 1, 8]} />
+          <meshBasicMaterial
+            ref={powerCoreMatRef}
+            color="#ffffff"
+            transparent
+            opacity={0.9}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
 
       {/* Ground contact shadow under rhino for crisp jump readability */}
       <mesh
@@ -3428,6 +3571,7 @@ export function Game({
   rivalRoster,
   lightningSlowTrigger = 0,
   incomingPower = null,
+  playerPowerTrigger = null,
   onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
@@ -3476,6 +3620,11 @@ export function Game({
     fromNickname: string;
     emoji: string;
     name: string;
+  } | null;
+  playerPowerTrigger?: {
+    seq: number;
+    slot: 1 | 2;
+    def: RivalPowerDef;
   } | null;
   onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
@@ -3598,6 +3747,7 @@ export function Game({
                 rivalRoster={rivalRoster}
                 lightningSlowTrigger={lightningSlowTrigger}
                 incomingPower={incomingPower}
+                playerPowerTrigger={playerPowerTrigger}
                 onFartSabotage={onFartSabotage}
                 onLiveTelemetry={onLiveTelemetry}
                 onMissionEvent={onMissionEvent}
