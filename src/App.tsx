@@ -1930,8 +1930,25 @@ export default function App() {
                         ? `🌀${getWorldById(activeArcadeRoundStages[hud.arcadeStageIndex + 1].worldId).emoji}`
                         : '🏁'}
                     </span>
+                    {/* All 5 AI Bot markers on the top Arcade radar */}
+                    {liveArcadeStandings
+                      .filter((p) => !p.isMe)
+                      .map((bot) => {
+                        const stageStart = Math.max(0, hud.distance - hud.arcadeStageDist);
+                        const rel = bot.distance - stageStart;
+                        const pct = Math.min(92, Math.max(2, (rel / hud.arcadeStageGoal) * 92));
+                        return (
+                          <span
+                            key={bot.playerId}
+                            className="absolute -top-1.5 -translate-x-1/2 text-xs opacity-90 transition-all duration-150"
+                            style={{left: `${pct}%`}}>
+                            {bot.emoji}
+                          </span>
+                        );
+                      })}
+                    {/* Player marker on top with bright golden glow */}
                     <span
-                      className="absolute -top-1.5 -translate-x-1/2 text-sm transition-all duration-100 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]"
+                      className="absolute -top-2 -translate-x-1/2 text-base z-10 transition-all duration-100 drop-shadow-[0_0_6px_rgba(251,191,36,0.95)]"
                       style={{
                         left: `${Math.min(92, Math.max(3, (hud.arcadeStageDist / hud.arcadeStageGoal) * 92))}%`,
                       }}>
