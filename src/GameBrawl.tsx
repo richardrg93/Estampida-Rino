@@ -344,6 +344,11 @@ function BrawlScene({
   }, [activeAnimal, activeSkin, botCount, playerNickname, subMode]);
 
   const simMapRef = useRef<Map<string, FighterSim>>(new Map());
+  if (simMapRef.current.size === 0) {
+    for (const f of initialRoster) {
+      simMapRef.current.set(f.id, {...f});
+    }
+  }
   useEffect(() => {
     const map = new Map<string, FighterSim>();
     for (const f of initialRoster) {
@@ -532,6 +537,7 @@ function BrawlScene({
 
     const fighters = Array.from(simMapRef.current.values());
     const player = simMapRef.current.get('player');
+    if (fighters.length === 0 || !player) return;
 
     // 1. Update Player & AI Fighters
     for (const f of fighters) {
