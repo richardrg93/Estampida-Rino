@@ -27,6 +27,7 @@ import {
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {getConfig, THEME} from './constants';
 import {Game} from './Game';
+import {GameBrawl, type BrawlSubMode} from './GameBrawl';
 import {
   LeaderboardModal,
   MissionsModal,
@@ -206,6 +207,8 @@ export default function App() {
   gameStateRef.current = gameState;
 
   const [gameKey, setGameKey] = useState(0);
+  const [homeGameType, setHomeGameType] = useState<'race' | 'brawl'>('race');
+  const [activeBrawlMode, setActiveBrawlMode] = useState<BrawlSubMode | null>(null);
   const [isGameMenuOpen, setIsGameMenuOpen] = useState(false);
   const [isHowToPlayOpen, setIsHowToPlayOpen] = useState(false);
   const [isShopOpen, setIsShopOpen] = useState(false);
@@ -1602,6 +1605,24 @@ export default function App() {
         progress.fruits >= u.costs[progress.upgrades[u.key]],
     );
 
+  if (activeBrawlMode) {
+    return (
+      <GameBrawl
+        subMode={activeBrawlMode}
+        activeAnimal={progress.equippedAnimal}
+        activeSkin={activeSkin}
+        activeWorld={activeWorld}
+        spriteMode={visualStyle}
+        playerNickname={nickname}
+        onEarnFruits={handleEarnFruits}
+        onExitToMenu={() => {
+          gameAudio.playCrispClick();
+          setActiveBrawlMode(null);
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 overflow-hidden touch-none flex flex-col select-none text-amber-50"
@@ -2265,43 +2286,104 @@ export default function App() {
               </div>
             )}
 
-            {/* Primary Hero Play Button */}
-            <button
-              type="button"
-              onClick={handleStartArcade}
-              autoFocus
-              data-testid="start-button"
-              className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:brightness-105 active:scale-[0.98] text-[#2e180c] text-xl font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-100 shadow-xl cursor-pointer"
-              style={{fontFamily: THEME.fontDisplay}}>
-              <span className="flex items-center gap-2">
-                <Play size={22} fill="#2e180c" />
-                JUGAR ARCADE
-              </span>
-              <span className="text-[10px] font-extrabold text-[#4a2512]">
-                Copa Mejor de 3 · 4 Mundos al azar · 5 Rivales
-              </span>
-            </button>
-
-            {/* 2 Clear Secondary Modes */}
-            <div className="w-full grid grid-cols-2 gap-2">
+            {/* 2-in-1 Game Type Selector: 🏁 CARRERA vs 🥊 PELEA 360° */}
+            <div className="w-full grid grid-cols-2 gap-1.5 bg-[#1a0d07]/90 p-1 rounded-2xl border border-amber-500/50">
               <button
                 type="button"
-                onClick={handleStartEndless}
-                className="min-h-[46px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-emerald-100 cursor-pointer">
-                <span>♾️</span>
-                <span>Infinito</span>
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setHomeGameType('race');
+                }}
+                className={`py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                  homeGameType === 'race'
+                    ? 'bg-amber-400 text-[#2e180c] shadow'
+                    : 'text-amber-200/80 hover:text-white'
+                }`}>
+                🏁 CARRERA
               </button>
               <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
-                  setIsMultiplayerOpen(true);
+                  setHomeGameType('brawl');
                 }}
-                className="min-h-[46px] px-3 py-2 rounded-2xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-cyan-100 cursor-pointer">
-                <Users size={16} />
-                <span>Multijugador</span>
+                className={`py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                  homeGameType === 'brawl'
+                    ? 'bg-gradient-to-r from-red-500 to-orange-500 text-white shadow'
+                    : 'text-amber-200/80 hover:text-white'
+                }`}>
+                🥊 PELEA 360°
               </button>
             </div>
+
+            {homeGameType === 'race' ? (
+              <>
+                {/* Primary Hero Play Button */}
+                <button
+                  type="button"
+                  onClick={handleStartArcade}
+                  autoFocus
+                  data-testid="start-button"
+                  className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 hover:brightness-105 active:scale-[0.98] text-[#2e180c] text-xl font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-100 shadow-xl cursor-pointer"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  <span className="flex items-center gap-2">
+                    <Play size={22} fill="#2e180c" />
+                    JUGAR ARCADE
+                  </span>
+                  <span className="text-[10px] font-extrabold text-[#4a2512]">
+                    Copa Mejor de 3 · 4 Mundos al azar · 5 Rivales
+                  </span>
+                </button>
+
+                {/* 2 Clear Secondary Modes */}
+                <div className="w-full grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleStartEndless}
+                    className="min-h-[46px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-emerald-100 cursor-pointer">
+                    <span>♾️</span>
+                    <span>Infinito</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setIsMultiplayerOpen(true);
+                    }}
+                    className="min-h-[46px] px-3 py-2 rounded-2xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-slate-950 text-sm font-black flex items-center justify-center gap-1.5 border border-cyan-100 cursor-pointer">
+                    <Users size={16} />
+                    <span>Multijugador</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* 360° Arena Brawl Modes */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playConfirmSelect();
+                    setActiveBrawlMode('royale');
+                  }}
+                  className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-gradient-to-r from-red-500 via-orange-500 to-amber-500 hover:brightness-105 active:scale-[0.98] text-white text-xl font-black tracking-wide flex flex-col items-center justify-center leading-tight border-2 border-yellow-200 shadow-xl cursor-pointer"
+                  style={{fontFamily: THEME.fontDisplay}}>
+                  <span>⚔️ BATALLA CAMPAL</span>
+                  <span className="text-[10px] font-extrabold text-amber-100">
+                    Arena 360° · 5 Peleadores IA · Último en pie gana
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playConfirmSelect();
+                    setActiveBrawlMode('duel');
+                  }}
+                  className="w-full min-h-[46px] px-3 py-2 rounded-2xl bg-fuchsia-500 hover:bg-fuchsia-400 active:scale-[0.98] text-white text-sm font-black flex items-center justify-center gap-2 border border-fuchsia-200 cursor-pointer">
+                  <span>🥊 DUELO 1 vs 1 (IA)</span>
+                </button>
+              </>
+            )}
 
             {/* 3 Clean Bottom Navigation Buttons */}
             <div className="w-full grid grid-cols-3 gap-2">
