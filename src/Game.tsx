@@ -1801,10 +1801,6 @@ function Scene({
     if (activeRun) {
       if (raceStartMsRef.current === 0) raceStartMsRef.current = performance.now();
       s.distance += s.speed * dt * 0.48;
-      // Hard-cap 20m max separation behind active rival leader so rivals NEVER disappear off-screen!
-      if (maxActiveRivalDist > 0 && maxActiveRivalDist - s.distance > 20) {
-        s.distance = maxActiveRivalDist - 20;
-      }
       s.scoreFloat += s.speed * dt * 0.65 * scoreMult;
       const distStep = Math.floor(s.distance / 50);
       if (distStep > lastMissionDistStepRef.current) {
@@ -1812,7 +1808,7 @@ function Scene({
         lastMissionDistStepRef.current = distStep;
       }
 
-      // Local 5-Bot AI simulation for Arcade Cup (60 FPS, zero network, ±19m elastic pack!)
+      // Local 5-Bot AI simulation for Arcade Cup (60 FPS, zero network, free natural distance!)
       if (arcadeMode && rivalsRef && botStatesRef.current.length > 0 && !s.ended) {
         const lanes = [-3.6, 0, 3.6];
         const baseStep = s.speed * 0.48 * dt;
@@ -1822,10 +1818,6 @@ function Scene({
           const wave = Math.sin(tClock * 0.65 + bot.phase) * 0.055;
           const speedMultBot = bot.slowTimer > 0 ? 0.52 : 1 + bot.skillBias + wave;
           bot.dist += baseStep * speedMultBot;
-          // Elastic pack rubber-banding so all 5 bots stay visibly battling within ±19m!
-          const gap = bot.dist - s.distance;
-          if (gap > 19) bot.dist = s.distance + 19 - (gap - 19) * 0.25;
-          else if (gap < -17) bot.dist = s.distance - 17 + (-17 - gap) * 0.35;
 
           bot.laneTimer -= dt;
           if (bot.laneTimer <= 0) {
