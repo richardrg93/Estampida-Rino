@@ -234,6 +234,13 @@ interface SceneProps {
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   lightningSlowTrigger?: number;
+  incomingPower?: {
+    seq: number;
+    kind: string;
+    fromNickname: string;
+    emoji: string;
+    name: string;
+  } | null;
   onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
     x: number;
@@ -510,6 +517,7 @@ function Scene({
   rivalsRef,
   rivalRoster,
   lightningSlowTrigger = 0,
+  incomingPower = null,
   onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
@@ -2639,7 +2647,78 @@ function Scene({
     }
   }
 
-  // Incoming Rival Lightning Sabotage effect!
+  // Incoming Rival Character Power effect (rocks, spikes, tornado, water jet, bubbles, frost, lightning, etc.)!
+  const lastPowerSeqRef = useRef(0);
+  useEffect(() => {
+    if (!incomingPower || incomingPower.seq === lastPowerSeqRef.current) return;
+    lastPowerSeqRef.current = incomingPower.seq;
+    const s = simRef.current;
+    if (s.ended || s.stampedeActive) return;
+
+    const k = incomingPower.kind;
+    const em = incomingPower.emoji || '⚡';
+    const nm = incomingPower.name || 'PODER';
+    const sender = incomingPower.fromNickname || 'Rival';
+
+    const clampX = (x: number) => THREE.MathUtils.clamp(x, -4.4, 4.4);
+    const playerLaneX = Math.round(s.rhinoX / 3.6) * 3.6;
+
+    if (k === 'rocks' || k === 'quake' || k === 'meteors') {
+      const obsKind: ObstacleKind = k === 'meteors' ? 'rollingBoulder' : 'boulder';
+      const altLane = playerLaneX === 0 ? (Math.random() > 0.5 ? 3.6 : -3.6) : 0;
+      const o1 = makeObs(obsKind, playerLaneX, -28);
+      const o2 = makeObs(obsKind, altLane, -36);
+      if (obsKind === 'rollingBoulder') {
+        o1.moveDir = Math.random() > 0.5 ? 1 : -1;
+        o1.moveSpeed = 3.4;
+        o2.moveDir = -o1.moveDir;
+        o2.moveSpeed = 3.4;
+      }
+      obstaclesDataRef.current.push(o1, o2);
+      setObstaclesState([...obstaclesDataRef.current]);
+      s.shakeTime = Math.max(s.shakeTime, 0.52);
+      s.shakeAmp = Math.max(s.shakeAmp, 0.62);
+      spawnDust(s.rhinoX, s.rhinoY + 0.9, 0, 18, k === 'meteors' ? '#f97316' : '#d97706', 1.8, 1.35);
+    } else if (k === 'spikes') {
+      const bar = makeObs('barricade', playerLaneX, -28);
+      obstaclesDataRef.current.push(bar);
+      setObstaclesState([...obstaclesDataRef.current]);
+      s.shakeTime = Math.max(s.shakeTime, 0.38);
+      s.shakeAmp = Math.max(s.shakeAmp, 0.45);
+      spawnDust(s.rhinoX, s.rhinoY + 0.9, 0, 16, '#4ade80', 1.7, 1.3);
+    } else if (k === 'tornado' || k === 'roar') {
+      s.rhinoVy = Math.max(s.rhinoVy, 13.5);
+      s.grounded = false;
+      s.rhinoY = Math.max(s.rhinoY, 0.25);
+      const pushDir = s.rhinoX > 0 ? -1 : 1;
+      s.rhinoX = clampX(s.rhinoX + pushDir * 2.1);
+      s.lightningSlowTimer = Math.max(s.lightningSlowTimer, 1.25);
+      s.shakeTime = Math.max(s.shakeTime, 0.48);
+      s.shakeAmp = Math.max(s.shakeAmp, 0.55);
+      spawnDust(s.rhinoX, s.rhinoY + 1.0, 0, 20, k === 'tornado' ? '#f472b6' : '#fbbf24', 1.9, 1.4);
+    } else if (k === 'water_jet' || k === 'bubbles') {
+      const pushDir = s.rhinoX >= 0 ? -1 : 1;
+      s.rhinoX = clampX(s.rhinoX + pushDir * 2.4);
+      s.lightningSlowTimer = Math.max(s.lightningSlowTimer, 1.45);
+      s.shakeTime = Math.max(s.shakeTime, 0.35);
+      s.shakeAmp = Math.max(s.shakeAmp, 0.42);
+      spawnDust(s.rhinoX, s.rhinoY + 1.0, 0, 18, '#38bdf8', 1.8, 1.35);
+    } else {
+      // lightning, frost, vines
+      s.lightningSlowTimer = Math.max(s.lightningSlowTimer, 1.8);
+      s.shakeTime = Math.max(s.shakeTime, 0.45);
+      s.shakeAmp = Math.max(s.shakeAmp, 0.55);
+      const col = k === 'frost' ? '#7dd3fc' : k === 'vines' ? '#4ade80' : '#fde047';
+      spawnDust(s.rhinoX, s.rhinoY + 1.0, 0, 18, col, 1.8, 1.35);
+    }
+
+    gameAudio.playChiptuneExplosion();
+    haptics.hurt();
+    pushToast(`${em} ¡${sender} TE TIRÓ ${nm.toUpperCase()}!`, 'danger');
+    emitWorldPopup(s.rhinoX, s.rhinoY + 2.5, 0, `${em} ¡${nm.toUpperCase()}!`, 'danger', sender);
+  }, [incomingPower, emitWorldPopup, makeObs, spawnDust]);
+
+  // Legacy Rival Lightning Sabotage trigger
   const lastLightningRef = useRef(lightningSlowTrigger);
   useEffect(() => {
     if (lightningSlowTrigger === lastLightningRef.current) return;
@@ -3348,6 +3427,7 @@ export function Game({
   rivalsRef,
   rivalRoster,
   lightningSlowTrigger = 0,
+  incomingPower = null,
   onFartSabotage,
   onLiveTelemetry,
   onMissionEvent,
@@ -3390,6 +3470,13 @@ export function Game({
   rivalsRef?: MutableRefObject<Map<string, RivalTelemetry>>;
   rivalRoster: Array<{playerId: string; nickname: string; skinId: RhinoSkinId; animalId?: AnimalId}>;
   lightningSlowTrigger?: number;
+  incomingPower?: {
+    seq: number;
+    kind: string;
+    fromNickname: string;
+    emoji: string;
+    name: string;
+  } | null;
   onFartSabotage?: () => void;
   onLiveTelemetry?: (snap: {
     x: number;
@@ -3510,6 +3597,7 @@ export function Game({
                 rivalsRef={rivalsRef}
                 rivalRoster={rivalRoster}
                 lightningSlowTrigger={lightningSlowTrigger}
+                incomingPower={incomingPower}
                 onFartSabotage={onFartSabotage}
                 onLiveTelemetry={onLiveTelemetry}
                 onMissionEvent={onMissionEvent}

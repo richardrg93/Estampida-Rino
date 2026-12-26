@@ -165,7 +165,9 @@ export interface RaceStartPayload {
 export interface RaceSabotagePayload {
   fromPlayerId: string;
   fromNickname: string;
-  kind: 'fart_cloud' | 'lightning';
+  kind: string;
+  powerEmoji?: string;
+  powerName?: string;
   targetPlayerId?: string; // undefined = affects all nearby rivals
 }
 
@@ -500,8 +502,10 @@ export class LiveRaceRoom {
 
   sendSabotage(
     fromNickname: string,
-    kind: 'fart_cloud' | 'lightning',
+    kind: string,
     targetPlayerId?: string,
+    powerEmoji?: string,
+    powerName?: string,
   ): void {
     if (!this.channel) return;
     void this.channel.send({
@@ -511,6 +515,8 @@ export class LiveRaceRoom {
         fromPlayerId: this.myPlayerId,
         fromNickname,
         kind,
+        powerEmoji,
+        powerName,
         targetPlayerId,
       } satisfies RaceSabotagePayload,
     });

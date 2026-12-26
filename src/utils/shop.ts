@@ -499,11 +499,35 @@ export function isPupVehicle(id: AnimalId): boolean {
   return id.startsWith('pup_');
 }
 
+export type RivalPowerId =
+  | 'lightning'
+  | 'water_jet'
+  | 'tornado'
+  | 'rocks'
+  | 'vines'
+  | 'bubbles'
+  | 'quake'
+  | 'frost'
+  | 'meteors'
+  | 'spikes'
+  | 'roar';
+
+export interface RivalPowerDef {
+  readonly id: RivalPowerId;
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly emoji: string;
+  readonly desc: string;
+  readonly btnClass: string;
+}
+
 export interface AnimalDef {
   readonly id: AnimalId;
   readonly name: string;
+  readonly shortName: string;
   readonly subtitle: string;
   readonly perk: string;
+  readonly power: RivalPowerDef;
   readonly price: number;
   readonly emoji: string;
   readonly previewBg: string;
@@ -513,8 +537,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'rhino',
     name: 'Rinoceronte',
+    shortName: 'Rino',
     subtitle: 'El clásico tanque acorazado',
     perk: '❤️ +1 vida extra (6 corazones)',
+    power: {
+      id: 'quake',
+      name: 'Terremoto',
+      shortLabel: 'TEMBLOR',
+      emoji: '🌋',
+      desc: 'Sacude al rival y le suelta rocas',
+      btnClass: 'bg-orange-500 text-white border-amber-200',
+    },
     price: 0,
     emoji: '🦏',
     previewBg: 'linear-gradient(135deg, #64748b 0%, #334155 100%)',
@@ -522,8 +555,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'wolf',
     name: 'Lobo Salvaje',
-    subtitle: 'Veloz cazador de la manada ¡GRATIS!',
+    shortName: 'Lobo',
+    subtitle: 'Veloz cazador de la manada',
     perk: '💨 Giros +25% más rápidos',
+    power: {
+      id: 'frost',
+      name: 'Ventisca Helada',
+      shortLabel: 'HIELO',
+      emoji: '❄️',
+      desc: 'Congela y frena al rival',
+      btnClass: 'bg-sky-400 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🐺',
     previewBg: 'linear-gradient(135deg, #475569 0%, #1e293b 60%, #38bdf8 100%)',
@@ -531,8 +573,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'trex',
     name: 'T-Rex',
-    subtitle: 'Rey dinosaurio jurásico ¡GRATIS!',
+    shortName: 'T-Rex',
+    subtitle: 'Rey dinosaurio jurásico',
     perk: '💥 Salto alto + pisotón rompe-cajas',
+    power: {
+      id: 'meteors',
+      name: 'Meteoritos',
+      shortLabel: 'METEORO',
+      emoji: '☄️',
+      desc: 'Lanza rocas rodantes al rival',
+      btnClass: 'bg-red-500 text-white border-yellow-300',
+    },
     price: 0,
     emoji: '🦖',
     previewBg: 'linear-gradient(135deg, #15803d 0%, #14532d 60%, #f59e0b 100%)',
@@ -540,8 +591,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'triceratops',
     name: 'Triceratops',
+    shortName: 'Tricera',
     subtitle: 'Dinosaurio con 3 cuernos demoledores',
     perk: '⚡ +25% más Furia al romper',
+    power: {
+      id: 'rocks',
+      name: 'Lluvia de Piedras',
+      shortLabel: 'PIEDRAS',
+      emoji: '🪨',
+      desc: 'Bloquea la pista rival con rocas',
+      btnClass: 'bg-amber-600 text-white border-amber-200',
+    },
     price: 35,
     emoji: '🦕',
     previewBg: 'linear-gradient(135deg, #0d9488 0%, #115e59 60%, #f97316 100%)',
@@ -549,8 +609,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'stego',
     name: 'Estegosaurio',
+    shortName: 'Estego',
     subtitle: 'Dinosaurio con placas y cola con púas',
     perk: '🛡️ Empieza con 1 escudo gratis',
+    power: {
+      id: 'spikes',
+      name: 'Espinas en Pista',
+      shortLabel: 'ESPINAS',
+      emoji: '🌵',
+      desc: 'Suelta una barricada con púas',
+      btnClass: 'bg-emerald-500 text-slate-950 border-white',
+    },
     price: 60,
     emoji: '🦖',
     previewBg: 'linear-gradient(135deg, #0284c7 0%, #1e3a8a 60%, #4ade80 100%)',
@@ -558,8 +627,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'lion',
     name: 'León Real',
+    shortName: 'León',
     subtitle: 'Rey melenudo de la sabana',
     perk: '👑 +20% puntaje en todo',
+    power: {
+      id: 'roar',
+      name: 'Rugido Sónico',
+      shortLabel: 'RUGIDO',
+      emoji: '🦁',
+      desc: 'Empuja y hace saltar al rival',
+      btnClass: 'bg-amber-400 text-slate-950 border-white',
+    },
     price: 90,
     emoji: '🦁',
     previewBg: 'linear-gradient(135deg, #d97706 0%, #92400e 60%, #fde047 100%)',
@@ -567,8 +645,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_police',
     name: 'Cachorro Policía',
-    subtitle: 'Patrullero azul con baliza ¡GRATIS!',
+    shortName: 'Policía',
+    subtitle: 'Patrullero azul con baliza',
     perk: '🚔 Giros +25% más rápidos',
+    power: {
+      id: 'lightning',
+      name: 'Rayo Policial',
+      shortLabel: 'RAYO',
+      emoji: '⚡',
+      desc: 'Rayo eléctrico que frena al líder',
+      btnClass: 'bg-yellow-400 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🚔',
     previewBg: 'linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 60%, #38bdf8 100%)',
@@ -576,8 +663,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_fire',
     name: 'Cachorro Bombero',
-    subtitle: 'Camión de bomberos rojo ¡GRATIS!',
+    shortName: 'Bombero',
+    subtitle: 'Camión de bomberos rojo',
     perk: '🚒 Empieza con 1 escudo gratis',
+    power: {
+      id: 'water_jet',
+      name: 'Chorro de Agua',
+      shortLabel: 'AGUA',
+      emoji: '💦',
+      desc: 'Desvía y moja al rival',
+      btnClass: 'bg-cyan-400 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🚒',
     previewBg: 'linear-gradient(135deg, #dc2626 0%, #991b1b 60%, #f8fafc 100%)',
@@ -585,8 +681,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_pilot',
     name: 'Cachorro Piloto',
-    subtitle: 'Helicóptero rosa con hélice ¡GRATIS!',
+    shortName: 'Piloto',
+    subtitle: 'Helicóptero rosa con hélice',
     perk: '🚁 Salto alto + pisotón aéreo',
+    power: {
+      id: 'tornado',
+      name: 'Tornado Aéreo',
+      shortLabel: 'TORNADO',
+      emoji: '🌪️',
+      desc: 'Lanza al rival por los aires',
+      btnClass: 'bg-pink-400 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🚁',
     previewBg: 'linear-gradient(135deg, #ec4899 0%, #db2777 60%, #fbcfe8 100%)',
@@ -594,8 +699,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_builder',
     name: 'Cachorro Constructor',
-    subtitle: 'Excavadora amarilla de obra ¡GRATIS!',
+    shortName: 'Constructor',
+    subtitle: 'Excavadora amarilla de obra',
     perk: '🚧 +25% más Furia al romper',
+    power: {
+      id: 'rocks',
+      name: 'Lluvia de Piedras',
+      shortLabel: 'PIEDRAS',
+      emoji: '🪨',
+      desc: 'Tira rocas gigantes en su camino',
+      btnClass: 'bg-amber-500 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🚧',
     previewBg: 'linear-gradient(135deg, #f59e0b 0%, #d97706 60%, #1e293b 100%)',
@@ -603,8 +717,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_eco',
     name: 'Cachorro Eco',
-    subtitle: 'Camión verde de reciclaje ¡GRATIS!',
+    shortName: 'Eco',
+    subtitle: 'Camión verde de reciclaje',
     perk: '♻️ +20% puntaje en todo',
+    power: {
+      id: 'vines',
+      name: 'Torbellino Verde',
+      shortLabel: 'HOJAS',
+      emoji: '🍃',
+      desc: 'Cubre con hojas y frena al rival',
+      btnClass: 'bg-lime-400 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '♻️',
     previewBg: 'linear-gradient(135deg, #16a34a 0%, #15803d 60%, #86efac 100%)',
@@ -612,8 +735,17 @@ export const ANIMAL_CATALOG: readonly AnimalDef[] = [
   {
     id: 'pup_aqua',
     name: 'Cachorro Acuático',
-    subtitle: 'Aerodeslizador naranja ¡GRATIS!',
+    shortName: 'Acuático',
+    subtitle: 'Aerodeslizador naranja',
     perk: '🌊 +1 vida extra (6 corazones)',
+    power: {
+      id: 'bubbles',
+      name: 'Tormenta Burbujas',
+      shortLabel: 'BURBUJAS',
+      emoji: '🫧',
+      desc: 'Llena de burbujas y desvía al rival',
+      btnClass: 'bg-sky-300 text-slate-950 border-white',
+    },
     price: 0,
     emoji: '🌊',
     previewBg: 'linear-gradient(135deg, #ea580c 0%, #c2410c 60%, #38bdf8 100%)',

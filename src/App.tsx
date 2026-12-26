@@ -80,6 +80,7 @@ import {
   getEffectiveStampedeDuration,
   getSkinById,
   getWorldById,
+  isPupVehicle,
   loadBestArcadeStage,
   loadProgress,
   REVIVE_COST,
@@ -216,6 +217,10 @@ export default function App() {
   const portalBannerTimerRef = useRef<number | null>(null);
   const [shopTab, setShopTab] = useState<'animals' | 'skins' | 'worlds' | 'upgrades'>('animals');
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
+  const [shopCharGroup, setShopCharGroup] = useState<'pups' | 'animals'>(() =>
+    isPupVehicle(progress.equippedAnimal) ? 'pups' : 'animals',
+  );
+  const [previewAnimalId, setPreviewAnimalId] = useState<AnimalId>(progress.equippedAnimal);
   const [reviveTrigger, setReviveTrigger] = useState(0);
 
   // --- Online Ranking, Track Challenges & Public Live Multiplayer State ---
@@ -245,6 +250,13 @@ export default function App() {
   const [activeCupRound, setActiveCupRound] = useState<number>(1);
   const [sessionWins, setSessionWins] = useState<Record<string, number>>({});
   const [lightningSlowTrigger, setLightningSlowTrigger] = useState<number>(0);
+  const [incomingPower, setIncomingPower] = useState<{
+    seq: number;
+    kind: string;
+    fromNickname: string;
+    emoji: string;
+    name: string;
+  } | null>(null);
   const [lightningCooldown, setLightningCooldown] = useState<number>(0);
   const [toxicFartBanner, setToxicFartBanner] = useState<string>('');
   const toxicFartTimerRef = useRef<number | null>(null);
@@ -808,17 +820,34 @@ export default function App() {
           setLiveRivalsSnapshot(Array.from(rivalsMapRef.current.values()));
         },
         onSabotage: (sab) => {
-          if (sab.kind === 'fart_cloud') {
+          const em = sab.powerEmoji || (sab.kind === 'fart_cloud' ? '🫧' : '⚡');
+          const nm =
+            sab.powerName ||
+            (sab.kind === 'fart_cloud' ? 'Tormenta de Burbujas' : 'Rayo');
+          if (
+            sab.kind === 'fart_cloud' ||
+            sab.kind === 'bubbles' ||
+            sab.kind === 'water_jet' ||
+            sab.kind === 'vines' ||
+            sab.kind === 'frost'
+          ) {
             gameAudio.playNitroBoost(false);
             haptics.hurt();
-            setToxicFartBanner(`🫧 ¡${sab.fromNickname} LANZÓ TORMENTA DE BURBUJAS!`);
+            setToxicFartBanner(`${em} ¡${sab.fromNickname} LANZÓ ${nm.toUpperCase()}!`);
             if (toxicFartTimerRef.current !== null) window.clearTimeout(toxicFartTimerRef.current);
             toxicFartTimerRef.current = window.setTimeout(() => {
               setToxicFartBanner('');
               toxicFartTimerRef.current = null;
-            }, 1900);
-          } else if (sab.kind === 'lightning') {
-            setLightningSlowTrigger((c) => c + 1);
+            }, 1850);
+          }
+          if (sab.kind !== 'fart_cloud') {
+            setIncomingPower((prev) => ({
+              seq: (prev?.seq ?? 0) + 1,
+              kind: sab.kind,
+              fromNickname: sab.fromNickname,
+              emoji: em,
+              name: nm,
+            }));
           }
         },
         onEmote: (em) => {
@@ -904,17 +933,24 @@ export default function App() {
       .filter((r) => !r.ended)
       .sort((a, b) => b.distance - a.distance)[0];
     if (!leader) return;
-    setLightningCooldown(14);
+    const myPower = getAnimalById(progress.equippedAnimal).power;
+    setLightningCooldown(12);
     gameAudio.playPowerupChime();
     haptics.smash(true);
-    roomRef.current.sendSabotage(nickname, 'lightning', leader.playerId);
-    setEmoteToast(`⚡ ¡RAYO ENVIADO A ${leader.nickname}!`);
+    roomRef.current.sendSabotage(
+      nickname,
+      myPower.id,
+      leader.playerId,
+      myPower.emoji,
+      myPower.name,
+    );
+    setEmoteToast(`${myPower.emoji} ¡${myPower.name.toUpperCase()} A ${leader.nickname}!`);
     if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
     emoteTimerRef.current = window.setTimeout(() => {
       setEmoteToast('');
       emoteTimerRef.current = null;
     }, 2200);
-  }, [isLiveRace, lightningCooldown, liveRivalsSnapshot, nickname]);
+  }, [isLiveRace, lightningCooldown, liveRivalsSnapshot, nickname, progress.equippedAnimal]);
 
   const handleFartSabotage = useCallback(() => {
     if (!isLiveRace || !roomRef.current) return;
@@ -1524,6 +1560,7 @@ export default function App() {
           rivalsRef={isLiveRace ? rivalsMapRef : undefined}
           rivalRoster={rivalRoster}
           lightningSlowTrigger={lightningSlowTrigger}
+          incomingPower={incomingPower}
           onFartSabotage={isLiveRace ? handleFartSabotage : undefined}
           onLiveTelemetry={isLiveRace ? handleLiveTelemetry : undefined}
           onMissionEvent={handleMissionEvent}
@@ -1731,10 +1768,11 @@ export default function App() {
                 onClick={handleFireLightning}
                 className={`px-2.5 py-1.5 rounded-full border-2 text-xs font-black shadow-lg cursor-pointer ${
                   lightningCooldown <= 0
-                    ? 'bg-yellow-400 text-slate-950 border-white animate-pulse'
+                    ? `${activeAnimalDef.power.btnClass} animate-pulse`
                     : 'bg-[#2e180c]/75 text-amber-200/70 border-amber-500/40'
                 }`}>
-                ⚡ {lightningCooldown <= 0 ? 'RAYO' : `${lightningCooldown}s`}
+                {activeAnimalDef.power.emoji}{' '}
+                {lightningCooldown <= 0 ? activeAnimalDef.power.shortLabel : `${lightningCooldown}s`}
               </button>
               <div className="flex flex-col gap-1 bg-[#1a0d07]/70 p-1 rounded-2xl border border-cyan-400/40">
                 {(['😂', '🚀', '🔥', '👋'] as const).map((em) => (
@@ -2291,7 +2329,7 @@ export default function App() {
                     ? 'bg-amber-400 text-[#2e180c] border-yellow-100'
                     : 'bg-[#432211] text-amber-200 border-amber-600/50'
                 }`}>
-                Animales
+                Personajes
               </button>
               <button
                 type="button"
@@ -2335,63 +2373,176 @@ export default function App() {
             </div>
 
             {shopTab === 'animals' ? (
-              <div className="w-full grid grid-cols-2 gap-2">
-                {ANIMAL_CATALOG.map((animal) => {
-                  const owned = progress.ownedAnimals.includes(animal.id);
-                  const equipped = progress.equippedAnimal === animal.id;
-                  const affordable = progress.fruits >= animal.price;
-                  return (
-                    <button
-                      key={animal.id}
-                      type="button"
-                      onClick={() => handleSelectOrBuyAnimal(animal.id)}
-                      className={`rounded-xl p-2.5 border text-left flex flex-col gap-1.5 transition-transform active:scale-[0.98] cursor-pointer ${
-                        equipped
-                          ? 'bg-[#4f2a15] border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.35)]'
-                          : 'bg-[#3c1e0f] border-amber-600/50 hover:border-amber-400'
-                      }`}>
-                      <div
-                        className="w-full h-11 rounded-lg border border-white/20 flex items-center justify-between px-2.5"
-                        style={{background: animal.previewBg}}>
-                        <span className="text-lg drop-shadow">{animal.emoji}</span>
-                        {equipped ? (
-                          <span className="px-1.5 py-0.5 rounded bg-black/50 text-yellow-200 text-[10px] font-black flex items-center gap-0.5">
-                            <Check size={11} /> EN USO
-                          </span>
-                        ) : owned ? (
-                          <span className="px-1.5 py-0.5 rounded bg-black/45 text-emerald-200 text-[10px] font-black">
-                            {animal.price === 0 ? 'GRATIS' : 'TUYO'}
-                          </span>
-                        ) : (
-                          <span className="px-1.5 py-0.5 rounded bg-black/55 text-amber-100 text-[10px] font-black flex items-center gap-0.5">
-                            <Lock size={10} /> 🍊 {animal.price}
-                          </span>
-                        )}
-                      </div>
-                      <div>
-                        <div className="text-xs font-black text-amber-100 leading-tight">
-                          {animal.name}
-                        </div>
-                        <div className="text-[10px] font-bold text-emerald-300 leading-snug">
-                          {animal.perk}
-                        </div>
-                      </div>
-                      {!equipped && (
+              (() => {
+                const filteredChars = ANIMAL_CATALOG.filter((a) =>
+                  shopCharGroup === 'pups' ? isPupVehicle(a.id) : !isPupVehicle(a.id),
+                );
+                const selectedChar =
+                  filteredChars.find((a) => a.id === previewAnimalId) ??
+                  filteredChars.find((a) => a.id === progress.equippedAnimal) ??
+                  filteredChars[0];
+                const selOwned = progress.ownedAnimals.includes(selectedChar.id);
+                const selEquipped = progress.equippedAnimal === selectedChar.id;
+                const selAffordable = progress.fruits >= selectedChar.price;
+                return (
+                  <div className="w-full flex flex-col gap-2.5">
+                    {/* 2 Clean Category Pills: Cachorros (6) vs Animales (6) */}
+                    <div className="w-full grid grid-cols-2 gap-1.5 bg-[#221007]/80 p-1 rounded-xl border border-amber-600/40">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setShopCharGroup('pups');
+                          const firstPup = ANIMAL_CATALOG.find((a) => isPupVehicle(a.id));
+                          if (firstPup && !isPupVehicle(previewAnimalId)) {
+                            setPreviewAnimalId(
+                              isPupVehicle(progress.equippedAnimal)
+                                ? progress.equippedAnimal
+                                : firstPup.id,
+                            );
+                          }
+                        }}
+                        className={`py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                          shopCharGroup === 'pups'
+                            ? 'bg-sky-400 text-slate-950 shadow'
+                            : 'text-amber-200/80 hover:text-white'
+                        }`}>
+                        🐾 Cachorros (6)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setShopCharGroup('animals');
+                          const firstWild = ANIMAL_CATALOG.find((a) => !isPupVehicle(a.id));
+                          if (firstWild && isPupVehicle(previewAnimalId)) {
+                            setPreviewAnimalId(
+                              !isPupVehicle(progress.equippedAnimal)
+                                ? progress.equippedAnimal
+                                : firstWild.id,
+                            );
+                          }
+                        }}
+                        className={`py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                          shopCharGroup === 'animals'
+                            ? 'bg-emerald-400 text-slate-950 shadow'
+                            : 'text-amber-200/80 hover:text-white'
+                        }`}>
+                        🦏 Animales (6)
+                      </button>
+                    </div>
+
+                    {/* Featured Hero Preview Card with Real Illustrated Art + Rival Power */}
+                    <div className="w-full rounded-2xl bg-[#3c1e0f] border-2 border-amber-400/70 p-2.5 flex flex-col gap-2 shadow-lg">
+                      <div className="flex items-center gap-3">
                         <div
-                          className={`mt-auto w-full text-center py-1 rounded-lg text-[11px] font-black ${
-                            owned
-                              ? 'bg-amber-400 text-[#2e180c]'
-                              : affordable
-                                ? 'bg-emerald-400 text-slate-950'
-                                : 'bg-zinc-800/80 text-zinc-400'
-                          }`}>
-                          {owned ? 'Elegir' : `Comprar (🍊 ${animal.price})`}
+                          className="w-20 h-20 rounded-xl border-2 border-white/25 shrink-0 flex items-center justify-center overflow-hidden shadow-inner p-1"
+                          style={{background: selectedChar.previewBg}}>
+                          <img
+                            src={`./sprites/${selectedChar.id}.png`}
+                            alt={selectedChar.name}
+                            className="w-full h-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                          />
                         </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="min-w-0 flex-1 flex flex-col gap-1">
+                          <div className="text-sm font-black text-amber-100 leading-tight truncate">
+                            {selectedChar.name}
+                          </div>
+                          <div className="text-[11px] font-bold text-emerald-300 leading-snug">
+                            {selectedChar.perk}
+                          </div>
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#221007]/85 border border-cyan-400/50 text-[10px] font-extrabold text-cyan-200 w-fit">
+                            <span>⚔️ {selectedChar.power.emoji} {selectedChar.power.name}:</span>
+                            <span className="text-amber-100/90 font-bold">{selectedChar.power.desc}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectOrBuyAnimal(selectedChar.id)}
+                        disabled={selEquipped || (!selOwned && !selAffordable)}
+                        className={`w-full py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-transform active:scale-[0.98] cursor-pointer ${
+                          selEquipped
+                            ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60 cursor-default'
+                            : selOwned
+                              ? 'bg-amber-400 text-[#2e180c] shadow-md'
+                              : selAffordable
+                                ? 'bg-emerald-400 text-slate-950 shadow-md'
+                                : 'bg-zinc-800/80 text-zinc-400 cursor-not-allowed'
+                        }`}>
+                        {selEquipped ? (
+                          <>
+                            <Check size={14} /> EN USO AHORA
+                          </>
+                        ) : selOwned ? (
+                          `Elegir a ${selectedChar.shortName}`
+                        ) : (
+                          <>
+                            <Lock size={13} /> Comprar (🍊 {selectedChar.price})
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Compact 3x2 Visual Grid (all 6 fit without scrolling!) */}
+                    <div className="w-full grid grid-cols-3 gap-2">
+                      {filteredChars.map((animal) => {
+                        const owned = progress.ownedAnimals.includes(animal.id);
+                        const equipped = progress.equippedAnimal === animal.id;
+                        const isSelected = selectedChar.id === animal.id;
+                        return (
+                          <button
+                            key={animal.id}
+                            type="button"
+                            onClick={() => {
+                              gameAudio.playCrispClick();
+                              setPreviewAnimalId(animal.id);
+                              if (owned && isSelected && !equipped) {
+                                handleSelectOrBuyAnimal(animal.id);
+                              }
+                            }}
+                            className={`relative rounded-xl p-1.5 border-2 flex flex-col items-center gap-1 transition-all active:scale-95 cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#542c16] border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.4)]'
+                                : equipped
+                                  ? 'bg-[#462311] border-emerald-400/80'
+                                  : 'bg-[#351a0d] border-amber-700/40 hover:border-amber-400/70'
+                            }`}>
+                            <div
+                              className="w-full aspect-square max-h-16 rounded-lg border border-white/15 flex items-center justify-center p-1 overflow-hidden relative"
+                              style={{background: animal.previewBg}}>
+                              <img
+                                src={`./sprites/${animal.id}.png`}
+                                alt={animal.shortName}
+                                className={`w-full h-full object-contain drop-shadow ${!owned ? 'opacity-60 grayscale-[35%]' : ''}`}
+                              />
+                              {/* Tiny Rival Power Emoji Badge (bottom-left) */}
+                              <span
+                                title={animal.power.name}
+                                className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-black/65 text-[11px] flex items-center justify-center">
+                                {animal.power.emoji}
+                              </span>
+                              {/* Status Corner Indicator (top-right) */}
+                              {equipped ? (
+                                <span className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow">
+                                  <Check size={10} strokeWidth={3} />
+                                </span>
+                              ) : !owned ? (
+                                <span className="absolute top-0.5 right-0.5 px-1 rounded bg-black/75 text-amber-200 text-[9px] font-black flex items-center gap-0.5">
+                                  <Lock size={8} /> {animal.price}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-[11px] font-black text-amber-100 leading-none truncate w-full text-center">
+                              {animal.shortName}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()
             ) : shopTab === 'skins' ? (
               <div className="w-full grid grid-cols-2 gap-2">
                 {RHINO_SKINS.map((skin) => {
