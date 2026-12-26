@@ -41,6 +41,7 @@ import type {MissionMetric} from './utils/missions';
 import type {RivalTelemetry} from './utils/multiplayer';
 import {
   ARCADE_STAGES,
+  getAnimalById,
   getSkinById,
   isPupVehicle,
   type AnimalId,
@@ -651,6 +652,7 @@ function Scene({
     Array<{
       playerId: string;
       nickname: string;
+      animalId: AnimalId;
       emoji: string;
       skillBias: number;
       x: number;
@@ -659,6 +661,10 @@ function Scene({
       vy: number;
       dist: number;
       slowTimer: number;
+      nitroTimer: number;
+      nitroCooldown: number;
+      stampedeTimer: number;
+      powerCooldown: number;
       laneTimer: number;
       phase: number;
     }>
@@ -674,6 +680,7 @@ function Scene({
     botStatesRef.current = arcadeBots.map((b, idx) => ({
       playerId: b.playerId,
       nickname: b.nickname,
+      animalId: b.animalId,
       emoji: b.emoji,
       skillBias: b.skillBias,
       x: lanes[idx % 3],
@@ -682,6 +689,10 @@ function Scene({
       vy: 0,
       dist: 3 + idx * 2.5,
       slowTimer: 0,
+      nitroTimer: 0,
+      nitroCooldown: 4.5 + idx * 2.1,
+      stampedeTimer: 0,
+      powerCooldown: 9.0 + idx * 3.4,
       laneTimer: 1.0 + idx * 0.4,
       phase: idx * 1.37,
     }));
@@ -1808,15 +1819,35 @@ function Scene({
         lastMissionDistStepRef.current = distStep;
       }
 
-      // Local 5-Bot AI simulation for Arcade Cup (60 FPS, zero network, free natural distance!)
+      // Local 5-Bot AI simulation for Arcade Cup (free distance + Nitro Turbo + Powers + Obstacle Smashing!)
       if (arcadeMode && rivalsRef && botStatesRef.current.length > 0 && !s.ended) {
         const lanes = [-3.6, 0, 3.6];
         const baseStep = s.speed * 0.48 * dt;
         const nowMs = Date.now();
+        let botsSmashedAny = false;
         for (const bot of botStatesRef.current) {
           if (bot.slowTimer > 0) bot.slowTimer = Math.max(0, bot.slowTimer - dt);
+          if (bot.nitroTimer > 0) bot.nitroTimer = Math.max(0, bot.nitroTimer - dt);
+          if (bot.stampedeTimer > 0) bot.stampedeTimer = Math.max(0, bot.stampedeTimer - dt);
+
+          // Bots periodically fire Rocket Nitro Turbo (and occasional Mega Stampede!)
+          bot.nitroCooldown -= dt;
+          if (bot.nitroCooldown <= 0 && bot.slowTimer <= 0) {
+            bot.nitroCooldown = 8.5 + Math.random() * 5.5;
+            bot.nitroTimer = 1.65;
+            if (Math.random() < 0.3) {
+              bot.stampedeTimer = 2.6;
+            }
+            const bZ = -(bot.dist - s.distance) / 0.48;
+            if (bZ > -55 && bZ < 10) {
+              spawnDust(bot.x, bot.y + 0.8, bZ + 1.2, 8, '#38bdf8', 1.4, 1.1);
+            }
+          }
+
           const wave = Math.sin(tClock * 0.65 + bot.phase) * 0.055;
-          const speedMultBot = bot.slowTimer > 0 ? 0.52 : 1 + bot.skillBias + wave;
+          const nitroBoost = bot.stampedeTimer > 0 ? 1.28 : bot.nitroTimer > 0 ? 1.2 : 1.0;
+          const speedMultBot =
+            bot.slowTimer > 0 ? 0.55 : (1 + bot.skillBias + wave) * nitroBoost;
           bot.dist += baseStep * speedMultBot;
 
           bot.laneTimer -= dt;
@@ -1836,6 +1867,80 @@ function Scene({
               bot.vy = 0;
             }
           }
+
+          // Visible on-track bot interactions: smash crates/tents & fire character powers!
+          const botZ = -(bot.dist - s.distance) / 0.48;
+          if (botZ > -60 && botZ < 12) {
+            // 1. Bots smash destructible crates/tents (and even boulders during Mega Stampede!)
+            for (const obs of obstaclesDataRef.current) {
+              if (obs.smashed) continue;
+              if (Math.abs(obs.z - botZ) < 2.1 && Math.abs(obs.x - bot.x) < 1.95) {
+                if (isDestructible(obs.kind) || (bot.stampedeTimer > 0 && isHazard(obs.kind))) {
+                  obs.smashed = true;
+                  botsSmashedAny = true;
+                  spawnDebris(obs.x, 0.8, obs.z, obs.kind, 6, 0.9);
+                  spawnDust(obs.x, 0.7, obs.z, 5, '#fbbf24', 1.2, 1.0);
+                } else if (isHazard(obs.kind) && bot.y <= 0.15) {
+                  // Smart bot leaps over hazards or takes a tiny bump
+                  if (Math.random() < 0.65) {
+                    bot.vy = 11.5;
+                  } else {
+                    bot.slowTimer = Math.max(bot.slowTimer, 0.75);
+                  }
+                }
+              }
+            }
+
+            // 2. Bots periodically unleash their unique Character Power!
+            bot.powerCooldown -= dt;
+            if (bot.powerCooldown <= 0) {
+              bot.powerCooldown = 14 + Math.random() * 9;
+              const bp = getAnimalById(bot.animalId).power;
+              spawnDust(bot.x, bot.y + 1.0, botZ - 2.0, 12, bp.vfxColor, 1.6, 1.2);
+              // Bot power blasts obstacles ahead in its lane!
+              for (const obs of obstaclesDataRef.current) {
+                if (
+                  !obs.smashed &&
+                  (isDestructible(obs.kind) || isHazard(obs.kind)) &&
+                  obs.z < botZ &&
+                  obs.z > botZ - 24 &&
+                  Math.abs(obs.x - bot.x) < 2.2
+                ) {
+                  obs.smashed = true;
+                  botsSmashedAny = true;
+                  spawnDebris(obs.x, 0.8, obs.z, obs.kind, 5, 0.9);
+                }
+              }
+              // If bot is right behind you in the same lane, playful challenge slow!
+              if (
+                botZ > 1.2 &&
+                botZ < 11 &&
+                Math.abs(bot.x - s.rhinoX) < 3.0 &&
+                !s.stampedeActive &&
+                s.invulnTimer <= 0 &&
+                Math.random() < 0.35
+              ) {
+                if (s.shieldActive) {
+                  s.shieldActive = false;
+                  pushToast(`🛡️ ¡ESCUDO BLOQUEÓ A ${bot.nickname.toUpperCase()}!`, 'info');
+                } else {
+                  s.lightningSlowTimer = Math.max(s.lightningSlowTimer, 1.05);
+                  s.shakeTime = Math.max(s.shakeTime, 0.25);
+                  s.shakeAmp = Math.max(s.shakeAmp, 0.3);
+                  pushToast(`${bp.emoji} ¡${bot.nickname} USÓ ${bp.name.toUpperCase()}!`, 'danger');
+                  emitWorldPopup(
+                    s.rhinoX,
+                    s.rhinoY + 2.3,
+                    0,
+                    `${bp.emoji} ${bot.nickname}`,
+                    'danger',
+                    bp.name,
+                  );
+                }
+              }
+            }
+          }
+
           rivalsRef.current.set(bot.playerId, {
             playerId: bot.playerId,
             nickname: bot.nickname,
@@ -1845,10 +1950,15 @@ function Scene({
             distance: bot.dist,
             score: Math.floor(bot.dist * 12),
             hearts: 5,
-            stampede: false,
+            stampede: bot.stampedeTimer > 0,
+            farting: bot.nitroTimer > 0 || bot.stampedeTimer > 0,
             ended: false,
             updatedAt: nowMs,
           });
+        }
+        if (botsSmashedAny) {
+          obstaclesDataRef.current = obstaclesDataRef.current.filter((o) => !o.smashed);
+          setObstaclesState([...obstaclesDataRef.current]);
         }
         botPushTimerRef.current += dt;
         if (botPushTimerRef.current >= 0.22) {
