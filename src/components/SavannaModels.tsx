@@ -1,8 +1,9 @@
 import {useFrame} from '@react-three/fiber';
-import React, {useMemo, useRef} from 'react';
+import React, {useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {THEME} from '../constants';
 import type {FruitVariant, ObstacleKind} from '../types';
+import {applyCharacterPbr} from '../utils/pbrTextures';
 import {
   getSkinById,
   getWorldById,
@@ -337,6 +338,11 @@ export function RhinoModel({
       animRefs.current[key] = node;
     };
   const isSpider = skin.id === 'spider';
+
+  // Apply procedural PBR textures (Albedo + Bump + Roughness) to all 12 3D characters!
+  useEffect(() => {
+    applyCharacterPbr(animRefs.current.root, animal);
+  }, [animRefs, animal, skin.id]);
 
   if (isPupVehicle(animal)) {
     return (
